@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <cache-path
+        name="camera_capture"
+        path="camera_capture/" />
+    <files-path
+        name="house_photos"
+        path="house_photos/" />
+    <files-path
+        name="house_audios"
+        path="house_audios/" />
+</paths>
