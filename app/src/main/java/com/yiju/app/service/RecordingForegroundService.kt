@@ -174,7 +174,7 @@ object AudioRecordManager {
         }
 
         val timeTag = SimpleDateFormat("HH:mm", Locale.CHINA).format(Date(recordCreatedAt))
-        val defaultTitle = "看房录音 #${existingCount + 1}（${current.zoneLabel} $timeTag）"
+        val defaultTitle = "看房全程录音 #${existingCount + 1} ($timeTag)"
 
         return HouseAudio(
             zoneLabel = current.zoneLabel,

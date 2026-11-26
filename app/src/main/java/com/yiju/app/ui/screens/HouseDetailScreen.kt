@@ -1,18 +1,9 @@
 package com.yiju.app.ui.screens
 
-import android.Manifest
-import android.content.pm.PackageManager
-import android.os.Build
-import android.widget.Toast
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -24,7 +15,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -71,21 +62,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.core.content.ContextCompat
 import coil.compose.AsyncImage
 import com.yiju.app.data.FinalRating
 import com.yiju.app.data.FirstRating
-import com.yiju.app.data.HousePhoto
 import com.yiju.app.data.HouseRecord
 import com.yiju.app.data.HouseRepository
-import com.yiju.app.data.PhotoZone
 import com.yiju.app.data.PitfallQuestionBank
 import com.yiju.app.data.QuestionMarkState
 import com.yiju.app.data.SecondRating
-import com.yiju.app.data.UtilityWarningLevel
-import com.yiju.app.service.AudioRecordManager
 import com.yiju.app.ui.components.AudioArchiveSection
-import com.yiju.app.ui.components.FloatingRecordingBanner
 import com.yiju.app.ui.components.ThreeStageRatingPanel
 import com.yiju.app.ui.components.ZoomablePhotoViewerDialog
 import com.yiju.app.ui.theme.DangerRed
@@ -97,11 +82,8 @@ import com.yiju.app.util.AudioPlayerController
 import com.yiju.app.util.NavigationAndContactHelper
 import kotlinx.coroutines.launch
 import java.io.File
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HouseDetailScreen(
     houseId: Long,
@@ -114,8 +96,6 @@ fun HouseDetailScreen(
 
     val allHouses by repository.houses.collectAsState()
     val customQuestions by repository.customQuestions.collectAsState()
-    val recordingState by AudioRecordManager.state.collectAsState()
-
     val house: HouseRecord? = remember(allHouses, houseId) {
         allHouses.firstOrNull { it.id == houseId }
     }
@@ -129,7 +109,6 @@ fun HouseDetailScreen(
     var previewPhotoIndex by remember { mutableStateOf<Int?>(null) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
 
-    // 详情页免跳转直接调整三阶评级与商议备注
     var localFirstRating by remember { mutableStateOf(FirstRating.BACKUP) }
     var localSecondRating by remember { mutableStateOf(SecondRating.PENDING) }
     var localDiscussNote by remember { mutableStateOf("") }
@@ -170,45 +149,9 @@ fun HouseDetailScreen(
         }
     }
 
-    // 详情页也支持补录复看/电话沟通录音并直接归档到本套房源
-    val recordPermLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestMultiplePermissions()
-    ) { res ->
-        if (res[Manifest.permission.RECORD_AUDIO] == true) {
-            AudioRecordManager.startRecording(context, "复看/电话沟通")
-        } else {
-            Toast.makeText(context, "需要麦克风权限才能开启录音", Toast.LENGTH_SHORT).show()
-        }
-    }
-
-    fun startFollowUpRecording() {
-        val ok = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
-            PackageManager.PERMISSION_GRANTED
-        if (ok) {
-            AudioRecordManager.startRecording(context, "复看/电话沟通")
-        } else {
-            val perms = buildList {
-                add(Manifest.permission.RECORD_AUDIO)
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    add(Manifest.permission.POST_NOTIFICATIONS)
-                }
-            }.toTypedArray()
-            recordPermLauncher.launch(perms)
-        }
-    }
-
-    fun stopAndSaveFollowUpAudio() {
-        val currentHouse = house ?: return
-        val newAudio = AudioRecordManager.stopAndFinalize(context, currentHouse.audios.size) ?: return
-        scope.launch {
-            repository.saveHouse(currentHouse.copy(audios = currentHouse.audios + newAudio))
-            Toast.makeText(context, "已归档录音：${newAudio.title}", Toast.LENGTH_SHORT).show()
-        }
-    }
-
     if (house == null) {
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Text("房源不存在或已被删除")
+            Text("房源不存在")
         }
         return
     }
@@ -217,13 +160,7 @@ fun HouseDetailScreen(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             TopAppBar(
-                title = {
-                    Text(
-                        text = "房源详情与复盘商议",
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 18.sp
-                    )
-                },
+                title = { Text("房源详情", fontWeight = FontWeight.Bold, fontSize = 18.sp) },
                 navigationIcon = {
                     IconButton(onClick = onNavigateBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
@@ -231,17 +168,17 @@ fun HouseDetailScreen(
                 },
                 actions = {
                     IconButton(onClick = { onEditClick(house.id) }) {
-                        Icon(Icons.Default.Edit, contentDescription = "编辑房源", tint = YiJuPrimary)
+                        Icon(Icons.Default.Edit, contentDescription = "编辑", tint = YiJuPrimary)
                     }
                     IconButton(onClick = { showDeleteConfirm = true }) {
-                        Icon(Icons.Default.DeleteOutline, contentDescription = "删除房源", tint = DangerRed)
+                        Icon(Icons.Default.DeleteOutline, contentDescription = "删除", tint = DangerRed)
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.White)
             )
         },
         bottomBar = {
-            Surface(color = Color.White, shadowElevation = 8.dp) {
+            Surface(color = Color.White, shadowElevation = 6.dp) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -255,9 +192,9 @@ fun HouseDetailScreen(
                         modifier = Modifier.weight(1f),
                         contentPadding = PaddingValues(vertical = 11.dp)
                     ) {
-                        Icon(Icons.Default.Navigation, contentDescription = null, tint = YiJuPrimary, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Default.Navigation, contentDescription = null, tint = YiJuPrimary, modifier = Modifier.size(17.dp))
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text("导航去这里", fontWeight = FontWeight.Bold, color = YiJuPrimary, fontSize = 13.sp)
+                        Text("导航", fontWeight = FontWeight.Bold, color = YiJuPrimary)
                     }
 
                     if (house.landlordWechat.isNotBlank() || house.landlordPhone.isNotBlank()) {
@@ -267,12 +204,12 @@ fun HouseDetailScreen(
                                 NavigationAndContactHelper.copyToClipboard(context, "微信号/电话", wx)
                             },
                             shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.weight(0.9f),
+                            modifier = Modifier.weight(1f),
                             contentPadding = PaddingValues(vertical = 11.dp)
                         ) {
                             Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(4.dp))
-                            Text("复制微信", fontSize = 13.sp)
+                            Text("复制微信")
                         }
                     }
 
@@ -283,9 +220,9 @@ fun HouseDetailScreen(
                         modifier = Modifier.weight(1f),
                         contentPadding = PaddingValues(vertical = 11.dp)
                     ) {
-                        Icon(Icons.Default.Phone, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Default.Phone, contentDescription = null, modifier = Modifier.size(17.dp))
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text("拨打房东", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                        Text("打电话", fontWeight = FontWeight.Bold)
                     }
                 }
             }
@@ -295,335 +232,179 @@ fun HouseDetailScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            FloatingRecordingBanner(
-                recordingState = recordingState,
-                onTogglePause = { AudioRecordManager.togglePause() },
-                onStopAndSave = { stopAndSaveFollowUpAudio() }
-            )
+            // 1. 实拍照片一排大图横向浏览（若有照片则置顶展示，一眼回顾房子长啥样）
+            if (house.photos.isNotEmpty()) {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    itemsIndexed(house.photos) { idx, p ->
+                        AsyncImage(
+                            model = File(p.filePath),
+                            contentDescription = "看房照",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .size(width = 180.dp, height = 135.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable { previewPhotoIndex = idx }
+                        )
+                    }
+                }
+            }
 
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+            // 2. 核心信息与水电总账卡
+            Card(
+                colors = CardDefaults.cardColors(containerColor = Color.White),
+                shape = RoundedCornerShape(14.dp),
+                elevation = CardDefaults.cardElevation(defaultElevation = 0.5.dp),
+                modifier = Modifier.fillMaxWidth()
             ) {
-                // 1. 顶部地址与费用总账卡片
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = Color.White),
-                    shape = RoundedCornerShape(16.dp),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 1.5.dp),
-                    modifier = Modifier.fillMaxWidth()
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Column(modifier = Modifier.padding(16.dp)) {
+                    Text(house.displayTitle, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold)
+
+                    Row(verticalAlignment = Alignment.Bottom) {
                         Text(
-                            text = house.displayTitle,
-                            fontSize = 19.sp,
+                            text = if (house.effectiveMonthlyRent > 0) "¥${house.effectiveMonthlyRent}/月" else "租金未填",
+                            color = DangerRed,
+                            fontSize = 23.sp,
                             fontWeight = FontWeight.ExtraBold
                         )
-                        if (house.gpsAddress.isNotBlank() && house.gpsAddress != house.addressDetail) {
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "${house.depositWay} · 含杂费共 ¥${house.monthlyFixedTotal}/月",
+                            fontSize = 12.5.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(bottom = 3.dp)
+                        )
+                        if (house.finalBargainPrice != null && house.finalBargainPrice > 0 && house.monthlyRent != house.finalBargainPrice) {
+                            Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = "📍 定位参考：${house.gpsAddress}",
-                                fontSize = 12.sp,
+                                text = "原¥${house.monthlyRent}",
+                                fontSize = 11.5.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(top = 2.dp)
-                            )
-                        }
-
-                        Spacer(modifier = Modifier.height(12.dp))
-
-                        Row(verticalAlignment = Alignment.Bottom) {
-                            Text(
-                                text = if (house.effectiveMonthlyRent > 0) "¥${house.effectiveMonthlyRent}" else "租金待填",
-                                color = DangerRed,
-                                fontSize = 26.sp,
-                                fontWeight = FontWeight.ExtraBold
-                            )
-                            Text(
-                                text = " /月（${house.depositWay}）",
-                                fontSize = 13.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textDecoration = TextDecoration.LineThrough,
                                 modifier = Modifier.padding(bottom = 3.dp)
                             )
-                            if (house.finalBargainPrice != null && house.finalBargainPrice > 0 && house.monthlyRent != house.finalBargainPrice) {
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(
-                                    text = "原报价¥${house.monthlyRent}",
-                                    fontSize = 12.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    textDecoration = TextDecoration.LineThrough,
-                                    modifier = Modifier.padding(bottom = 3.dp)
-                                )
+                        }
+                    }
+
+                    HorizontalDivider(color = Color(0xFFF1F5F9))
+
+                    Text(
+                        text = "⚡ 电费：${house.electricPrice?.let { "${HouseRecord.formatDecimal(it)} 元/度" } ?: "❗未记"}    💧 水费：${
+                            when {
+                                house.waterPrice != null -> "${HouseRecord.formatDecimal(house.waterPrice)} 元/吨"
+                                house.waterFixedNote.isNotBlank() -> house.waterFixedNote
+                                else -> "❗未记"
                             }
-                        }
+                        }",
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (!house.isUtilityVerified) DangerRed else MaterialTheme.colorScheme.onSurface
+                    )
 
-                        if (house.finalBargainTerms.isNotBlank()) {
-                            Text(
-                                text = "🤝 谈妥条件：${house.finalBargainTerms}",
-                                fontSize = 12.5.sp,
-                                color = YiJuPrimary,
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.padding(top = 4.dp)
-                            )
-                        }
+                    Text(
+                        text = "🏢 ${house.rentWay}  ·  ${if (house.hasElevator) "电梯" else "步梯"} ${house.floorNumber} 楼",
+                        fontSize = 13.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
 
-                        Spacer(modifier = Modifier.height(10.dp))
-
-                        // 每月固定支出 + 水电强高亮明细框
-                        Surface(
-                            color = if (house.utilityWarningLevel == UtilityWarningLevel.UNVERIFIED || house.utilityWarningLevel == UtilityWarningLevel.ASSASSIN) {
-                                DangerRedSoft.copy(alpha = 0.65f)
-                            } else {
-                                Color(0xFFF8FAFC)
-                            },
-                            shape = RoundedCornerShape(12.dp),
-                            border = BorderStroke(
-                                1.dp,
-                                if (!house.isUtilityVerified) DangerRed.copy(alpha = 0.5f) else Color(0xFFE2E8F0)
-                            ),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Text(
-                                    text = "📊 月固定支出（租金+管理+网费）：¥${house.monthlyFixedTotal} /月",
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 13.5.sp
-                                )
-                                Text(
-                                    text = "⚡ 电费：${house.electricPrice?.let { "${HouseRecord.formatDecimal(it)} 元/度" } ?: "❗尚未问清记录"}    💧 水费：${
-                                        when {
-                                            house.waterPrice != null -> "${HouseRecord.formatDecimal(house.waterPrice)} 元/吨"
-                                            house.waterFixedNote.isNotBlank() -> house.waterFixedNote
-                                            else -> "❗尚未问清记录"
-                                        }
-                                    }",
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = if (!house.isUtilityVerified || house.utilityWarningLevel == UtilityWarningLevel.ASSASSIN) DangerRed else MaterialTheme.colorScheme.onSurface
-                                )
-                                Text(
-                                    text = "🏢 户型楼层：${house.rentWay}  ·  ${if (house.hasElevator) "电梯" else "步梯"} ${house.floorNumber} 楼  ·  管理费 ¥${house.managementFee}  ·  网费 ¥${house.internetFee}",
-                                    fontSize = 12.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Text(
-                                    text = "👤 联系人：${house.landlordRole}  ${house.landlordPhone.ifBlank { "未填电话" }}  ${if (house.landlordWechat.isNotBlank()) "（微信：${house.landlordWechat}）" else ""}",
-                                    fontSize = 12.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-
-                        if (house.prosConsTags.isNotEmpty() || house.freeNote.isNotBlank()) {
-                            Spacer(modifier = Modifier.height(10.dp))
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                house.prosConsTags.forEach { tag ->
-                                    val isCon = tag.startsWith("🧱") || tag.startsWith("📢") || tag.startsWith("💧") ||
-                                        tag.startsWith("🪜") || tag.startsWith("🌑") || tag.startsWith("⚡") ||
-                                        tag.startsWith("📶") || tag.startsWith("🪵")
-                                    Surface(
-                                        color = if (isCon) DangerRedSoft else SuccessGreenSoft,
-                                        shape = RoundedCornerShape(6.dp)
-                                    ) {
-                                        Text(
-                                            text = tag,
-                                            fontSize = 11.5.sp,
-                                            color = if (isCon) DangerRed else SuccessGreen,
-                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
-                                        )
-                                    }
-                                }
-                            }
-                            if (house.freeNote.isNotBlank()) {
-                                Spacer(modifier = Modifier.height(8.dp))
-                                Text(
-                                    text = "📝 现场备注：${house.freeNote}",
-                                    fontSize = 13.sp,
-                                    lineHeight = 19.sp
-                                )
-                            }
-                        }
-
-                        val recordTimeStr = remember(house.createdAt) {
-                            SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.CHINA).format(Date(house.createdAt))
-                        }
-                        Spacer(modifier = Modifier.height(8.dp))
+                    if (house.landlordPhone.isNotBlank() || house.landlordWechat.isNotBlank()) {
                         Text(
-                            text = "首次扫楼时间：$recordTimeStr",
-                            fontSize = 11.sp,
+                            text = "📞 ${house.landlordPhone}  ${if (house.landlordWechat.isNotBlank()) "· 微信 ${house.landlordWechat}" else ""}",
+                            fontSize = 13.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
+
+                    if (house.freeNote.isNotBlank()) {
+                        Text(
+                            text = "📝 ${house.freeNote}",
+                            fontSize = 13.sp
+                        )
+                    }
                 }
+            }
 
-                // 2. 交互式三阶演进评级面板（边和朋友商量边点选，自动实时存档！）
-                ThreeStageRatingPanel(
-                    firstRating = localFirstRating,
-                    secondRating = localSecondRating,
-                    discussNote = localDiscussNote,
-                    finalRating = localFinalRating,
-                    finalBargainPriceText = localBargainPriceText,
-                    finalBargainTerms = localBargainTerms,
-                    expandLaterStagesByDefault = true,
-                    onFirstRatingChange = {
-                        localFirstRating = it
-                        persistQuickRatingChanges(f1 = it)
-                    },
-                    onSecondRatingChange = {
-                        localSecondRating = it
-                        persistQuickRatingChanges(f2 = it)
-                    },
-                    onDiscussNoteChange = {
-                        localDiscussNote = it
-                        persistQuickRatingChanges(note = it)
-                    },
-                    onFinalRatingChange = {
-                        localFinalRating = it
-                        persistQuickRatingChanges(f3 = it)
-                    },
-                    onFinalBargainPriceChange = {
-                        localBargainPriceText = it
-                        persistQuickRatingChanges(priceTxt = it)
-                    },
-                    onFinalBargainTermsChange = {
-                        localBargainTerms = it
-                        persistQuickRatingChanges(terms = it)
-                    }
-                )
+            // 3. 看房录音回放与导出留证（有录音才展示，干净不占位）
+            AudioArchiveSection(
+                audios = house.audios,
+                playbackState = playbackState,
+                onTogglePlay = { audio -> audioPlayer.togglePlay(audio.filePath, audio.durationMs) },
+                onSeekFraction = { audio, frac -> audioPlayer.seekToFraction(audio.filePath, frac) },
+                onRenameAudio = { audio, newTitle ->
+                    scope.launch { repository.renameAudio(audio.id, newTitle) }
+                },
+                onShareAudio = { audio ->
+                    NavigationAndContactHelper.shareAudioFile(context, audio.filePath, audio.title)
+                }
+            )
 
-                // 3. 现场看房录音复盘与导出维权专区
-                AudioArchiveSection(
-                    audios = house.audios,
-                    playbackState = playbackState,
-                    isRecording = recordingState.isRecording,
-                    onStartNewRecord = { startFollowUpRecording() },
-                    onStopRecording = { stopAndSaveFollowUpAudio() },
-                    onTogglePlay = { audio -> audioPlayer.togglePlay(audio.filePath, audio.durationMs) },
-                    onSeekFraction = { audio, frac -> audioPlayer.seekToFraction(audio.filePath, frac) },
-                    onRenameAudio = { audio, newTitle ->
-                        scope.launch { repository.renameAudio(audio.id, newTitle) }
-                    },
-                    onShareAudio = { audio ->
-                        NavigationAndContactHelper.shareAudioFile(context, audio.filePath, audio.title)
-                    }
-                )
+            // 4. 多轮意向评级（回家和朋友商量二次评级 & 终评砍价）
+            ThreeStageRatingPanel(
+                firstRating = localFirstRating,
+                secondRating = localSecondRating,
+                discussNote = localDiscussNote,
+                finalRating = localFinalRating,
+                finalBargainPriceText = localBargainPriceText,
+                finalBargainTerms = localBargainTerms,
+                onFirstRatingChange = { localFirstRating = it; persistQuickRatingChanges(f1 = it) },
+                onSecondRatingChange = { localSecondRating = it; persistQuickRatingChanges(f2 = it) },
+                onDiscussNoteChange = { localDiscussNote = it; persistQuickRatingChanges(note = it) },
+                onFinalRatingChange = { localFinalRating = it; persistQuickRatingChanges(f3 = it) },
+                onFinalBargainPriceChange = { localBargainPriceText = it; persistQuickRatingChanges(priceTxt = it) },
+                onFinalBargainTermsChange = { localBargainTerms = it; persistQuickRatingChanges(terms = it) }
+            )
 
-                // 4. 分部位高清实拍照片墙（点击双指放大）
+            // 5. 若有标记“有坑/没坑”的问题，简洁列出
+            val allQuestionsMap = remember(customQuestions) {
+                PitfallQuestionBank.getAllSortedQuestions(customQuestions).associateBy { it.id }
+            }
+            val marked = house.questionMarks.entries.filter { it.value != QuestionMarkState.UNASKED }
+            if (marked.isNotEmpty()) {
                 Card(
                     colors = CardDefaults.cardColors(containerColor = Color.White),
-                    shape = RoundedCornerShape(16.dp),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                    shape = RoundedCornerShape(14.dp),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 0.5.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Column(modifier = Modifier.padding(14.dp)) {
-                        Text(
-                            text = "📷 分部位实拍照片（共 ${house.photos.size} 张 · 点击可双指放大）",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
-                        )
-
-                        if (house.photos.isEmpty()) {
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Text(
-                                text = "暂未拍摄照片，可点击右上角「编辑」补充拍摄。",
-                                fontSize = 12.5.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        } else {
-                            PhotoZone.entries.forEach { zone ->
-                                val zonePhotos = house.photos.filter { it.zone == zone }
-                                if (zonePhotos.isNotEmpty()) {
-                                    Spacer(modifier = Modifier.height(12.dp))
-                                    Text(
-                                        text = "${zone.emoji} ${zone.label} (${zonePhotos.size}张)",
-                                        fontWeight = FontWeight.SemiBold,
-                                        fontSize = 13.5.sp
-                                    )
-                                    Spacer(modifier = Modifier.height(6.dp))
-                                    LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                        items(zonePhotos) { p ->
-                                            AsyncImage(
-                                                model = File(p.filePath),
-                                                contentDescription = zone.label,
-                                                contentScale = ContentScale.Crop,
-                                                modifier = Modifier
-                                                    .size(width = 148.dp, height = 112.dp)
-                                                    .clip(RoundedCornerShape(12.dp))
-                                                    .clickable {
-                                                        previewPhotoIndex = house.photos.indexOf(p).takeIf { it >= 0 }
-                                                    }
-                                            )
-                                        }
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text("问答标记", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                        marked.sortedByDescending { if (it.value == QuestionMarkState.PITFALL) 1 else 0 }
+                            .forEach { (qId, st) ->
+                                val isPit = st == QuestionMarkState.PITFALL
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Surface(
+                                        color = if (isPit) DangerRedSoft else SuccessGreenSoft,
+                                        shape = RoundedCornerShape(5.dp)
+                                    ) {
+                                        Text(
+                                            text = if (isPit) "有坑" else "没坑",
+                                            fontSize = 10.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (isPit) DangerRed else SuccessGreen,
+                                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                        )
                                     }
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = allQuestionsMap[qId]?.question ?: qId,
+                                        fontSize = 12.5.sp
+                                    )
                                 }
                             }
-                        }
                     }
                 }
-
-                // 5. 本套房已核对的防坑问题清单汇总
-                val allQuestionsMap = remember(customQuestions) {
-                    (PitfallQuestionBank.builtInQuestions + customQuestions).associateBy { it.id }
-                }
-                val markedEntries = house.questionMarks.entries.filter { it.value != QuestionMarkState.UNASKED }
-
-                if (markedEntries.isNotEmpty()) {
-                    Card(
-                        colors = CardDefaults.cardColors(containerColor = Color.White),
-                        shape = RoundedCornerShape(16.dp),
-                        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(modifier = Modifier.padding(14.dp)) {
-                            Text(
-                                text = "📋 现场提问核对记录（${markedEntries.size}项）",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Spacer(modifier = Modifier.height(8.dp))
-                            markedEntries
-                                .sortedByDescending { if (it.value == QuestionMarkState.PITFALL) 1 else 0 }
-                                .forEachIndexed { index, (qId, state) ->
-                                    if (index > 0) {
-                                        HorizontalDivider(
-                                            color = Color(0xFFF1F5F9),
-                                            modifier = Modifier.padding(vertical = 6.dp)
-                                        )
-                                    }
-                                    val qText = allQuestionsMap[qId]?.question ?: qId
-                                    val isPit = state == QuestionMarkState.PITFALL
-                                    Row(verticalAlignment = Alignment.Top) {
-                                        Surface(
-                                            color = if (isPit) DangerRedSoft else SuccessGreenSoft,
-                                            shape = RoundedCornerShape(6.dp)
-                                        ) {
-                                            Text(
-                                                text = if (isPit) "⚠️ 有坑" else "✅ 没坑",
-                                                fontSize = 11.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                color = if (isPit) DangerRed else SuccessGreen,
-                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                            )
-                                        }
-                                        Spacer(modifier = Modifier.width(8.dp))
-                                        Text(
-                                            text = qText,
-                                            fontSize = 13.sp,
-                                            lineHeight = 18.sp,
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                    }
-                                }
-                        }
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(20.dp))
             }
+
+            Spacer(modifier = Modifier.height(16.dp))
         }
     }
 
@@ -639,7 +420,7 @@ fun HouseDetailScreen(
         AlertDialog(
             onDismissRequest = { showDeleteConfirm = false },
             title = { Text("删除这套房源？") },
-            text = { Text("删除后将同时清理本套房源关联的 ${house.photos.size} 张实拍照片与 ${house.audios.size} 段现场录音，不可恢复。") },
+            text = { Text("关联照片与录音将一并清理。") },
             confirmButton = {
                 Button(
                     onClick = {
@@ -651,14 +432,10 @@ fun HouseDetailScreen(
                         }
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = DangerRed)
-                ) {
-                    Text("确认删除")
-                }
+                ) { Text("删除") }
             },
             dismissButton = {
-                TextButton(onClick = { showDeleteConfirm = false }) {
-                    Text("取消")
-                }
+                TextButton(onClick = { showDeleteConfirm = false }) { Text("取消") }
             }
         )
     }

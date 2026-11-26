@@ -29,22 +29,21 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddAPhoto
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.ExpandLess
-import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.PhotoLibrary
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedIconButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -72,158 +71,111 @@ import coil.compose.AsyncImage
 import com.yiju.app.data.FinalRating
 import com.yiju.app.data.FirstRating
 import com.yiju.app.data.HousePhoto
-import com.yiju.app.data.PhotoZone
 import com.yiju.app.data.SecondRating
 import com.yiju.app.ui.theme.PurpleAccent
 import com.yiju.app.ui.theme.PurpleAccentSoft
 import com.yiju.app.ui.theme.SuccessGreen
 import com.yiju.app.ui.theme.SuccessGreenSoft
+import com.yiju.app.ui.theme.WarningAmber
+import com.yiju.app.ui.theme.WarningAmberSoft
 import com.yiju.app.ui.theme.YiJuPrimary
 import com.yiju.app.ui.theme.YiJuPrimarySoft
 import java.io.File
+import kotlin.math.roundToInt
 
 /**
- * 传统表单模式的独立部位拍照格子（支持连拍多张、相册补选、点击全屏放大、单张删除）
+ * v2.0 极简版：合并为一处的「看房实拍」横向连拍画廊（不再拆分楼下/房间/卫生间格子）
  */
 @Composable
-fun PhotoZoneCard(
-    zone: PhotoZone,
+fun UnifiedPhotoStrip(
     photos: List<HousePhoto>,
     onTakePhotoClick: () -> Unit,
     onPickGalleryClick: () -> Unit,
-    onPreviewPhoto: (HousePhoto) -> Unit,
+    onPreviewPhoto: (Int) -> Unit,
     onRemovePhoto: (HousePhoto) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Card(
-        modifier = modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = Color.White),
-        shape = RoundedCornerShape(16.dp),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
-    ) {
-        Column(modifier = Modifier.padding(14.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
+    Column(modifier = modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "📷 看房实拍（${photos.size}张）",
+                fontWeight = FontWeight.Bold,
+                fontSize = 14.5.sp,
+                modifier = Modifier.weight(1f)
+            )
+            TextButton(
+                onClick = onPickGalleryClick,
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                modifier = Modifier.height(30.dp)
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "${zone.emoji} ${zone.label}（已拍 ${photos.size} 张）",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = zone.hint,
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                OutlinedButton(
-                    onClick = onPickGalleryClick,
-                    shape = RoundedCornerShape(10.dp),
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
-                ) {
-                    Icon(Icons.Default.PhotoLibrary, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("相册", fontSize = 12.sp)
-                }
-                Spacer(modifier = Modifier.width(8.dp))
-                Button(
-                    onClick = onTakePhotoClick,
-                    shape = RoundedCornerShape(10.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = YiJuPrimary),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
-                ) {
-                    Icon(Icons.Default.AddAPhoto, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("拍照", fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                }
+                Icon(Icons.Default.PhotoLibrary, contentDescription = null, modifier = Modifier.size(15.dp))
+                Spacer(modifier = Modifier.width(4.dp))
+                Text("从相册选", fontSize = 12.sp)
             }
+        }
 
-            Spacer(modifier = Modifier.height(10.dp))
+        Spacer(modifier = Modifier.height(6.dp))
 
-            if (photos.isEmpty()) {
-                // 空态大触控格：点击整块区域直接打开相机拍摄该部位
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            // 首位常驻拍照大入口，随手多拍几张（楼下、卧室、厨卫排在一起）
+            item {
                 Surface(
                     onClick = onTakePhotoClick,
-                    color = Color(0xFFF8FAFC),
+                    color = YiJuPrimarySoft.copy(alpha = 0.45f),
                     shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(1.dp, Color(0xFFCBD5E1)),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(92.dp)
+                    border = BorderStroke(1.dp, YiJuPrimary.copy(alpha = 0.5f)),
+                    modifier = Modifier.size(width = if (photos.isEmpty()) 160.dp else 94.dp, height = 94.dp)
                 ) {
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center
+                        verticalArrangement = Arrangement.Center,
+                        modifier = Modifier.padding(8.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Default.AddAPhoto,
+                            Icons.Default.AddAPhoto,
                             contentDescription = null,
                             tint = YiJuPrimary,
                             modifier = Modifier.size(26.dp)
                         )
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
-                            text = "点此拍摄「${zone.label}」（支持系统相机广角）",
-                            fontSize = 12.5.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            text = if (photos.isEmpty()) "点此连拍看房照" else "再拍一张",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = YiJuPrimary
                         )
                     }
                 }
-            } else {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    itemsIndexed(photos) { _, photo ->
-                        Box(
-                            modifier = Modifier
-                                .size(104.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .clickable { onPreviewPhoto(photo) }
-                        ) {
-                            AsyncImage(
-                                model = File(photo.filePath),
-                                contentDescription = zone.label,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize()
-                            )
-                            Surface(
-                                onClick = { onRemovePhoto(photo) },
-                                shape = CircleShape,
-                                color = Color.Black.copy(alpha = 0.62f),
-                                contentColor = Color.White,
-                                modifier = Modifier
-                                    .align(Alignment.TopEnd)
-                                    .padding(4.dp)
-                                    .size(24.dp)
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        Icons.Default.Close,
-                                        contentDescription = "移除照片",
-                                        modifier = Modifier.size(14.dp)
-                                    )
-                                }
-                            }
-                        }
-                    }
+            }
 
-                    // 末尾快捷继续加拍格
-                    item {
-                        Surface(
-                            onClick = onTakePhotoClick,
-                            color = Color(0xFFF1F5F9),
-                            shape = RoundedCornerShape(12.dp),
-                            border = BorderStroke(1.dp, Color(0xFFCBD5E1)),
-                            modifier = Modifier.size(104.dp)
-                        ) {
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.Center
-                            ) {
-                                Icon(Icons.Default.AddAPhoto, contentDescription = null, tint = YiJuPrimary)
-                                Spacer(modifier = Modifier.height(4.dp))
-                                Text("再拍一张", fontSize = 12.sp, color = YiJuPrimary)
-                            }
+            itemsIndexed(photos) { index, photo ->
+                Box(
+                    modifier = Modifier
+                        .size(94.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable { onPreviewPhoto(index) }
+                ) {
+                    AsyncImage(
+                        model = File(photo.filePath),
+                        contentDescription = "看房照片",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                    Surface(
+                        onClick = { onRemovePhoto(photo) },
+                        shape = CircleShape,
+                        color = Color.Black.copy(alpha = 0.6f),
+                        contentColor = Color.White,
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(4.dp)
+                            .size(22.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(Icons.Default.Close, contentDescription = "删除", modifier = Modifier.size(13.dp))
                         }
                     }
                 }
@@ -233,8 +185,99 @@ fun PhotoZoneCard(
 }
 
 /**
- * 三阶决策漏斗评级组件（初评现场直觉 -> 二评朋友商议 -> 终评复看砍价）
- * 在现场新建表单时可默认折叠二评/终评减轻干扰；在详情页与朋友复盘时默认全部展开随手点选
+ * v2.0 极简版：电梯/步梯切换 + 免弹键盘的纯滑块楼层选择器
+ * 选步梯自动聚焦 1~9 楼（一拉即准），选电梯自动切换 1~35 楼，附带 [-][+] 精准微调键
+ */
+@Composable
+fun FloorSliderSelector(
+    hasElevator: Boolean,
+    floorNumber: Int,
+    onElevatorChange: (Boolean) -> Unit,
+    onFloorChange: (Int) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val maxFloor = if (hasElevator) 35 else 9
+    val clampedFloor = floorNumber.coerceIn(1, maxFloor)
+
+    Column(modifier = modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            FilterChip(
+                selected = hasElevator,
+                onClick = { onElevatorChange(true) },
+                label = { Text("🛗 电梯", fontSize = 13.sp) },
+                colors = FilterChipDefaults.filterChipColors(
+                    selectedContainerColor = YiJuPrimarySoft,
+                    selectedLabelColor = YiJuPrimary
+                )
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            FilterChip(
+                selected = !hasElevator,
+                onClick = {
+                    onElevatorChange(false)
+                    if (floorNumber > 9) onFloorChange(6)
+                },
+                label = { Text("🪜 步梯", fontSize = 13.sp) },
+                colors = FilterChipDefaults.filterChipColors(
+                    selectedContainerColor = WarningAmberSoft,
+                    selectedLabelColor = WarningAmber
+                )
+            )
+            Spacer(modifier = Modifier.weight(1f))
+            Surface(
+                color = if (!hasElevator && clampedFloor >= 5) WarningAmberSoft else YiJuPrimarySoft,
+                shape = RoundedCornerShape(8.dp)
+            ) {
+                Text(
+                    text = "${if (hasElevator) "电梯" else "步梯"} $clampedFloor 楼",
+                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = 14.sp,
+                    color = if (!hasElevator && clampedFloor >= 5) WarningAmber else YiJuPrimary,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                )
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            OutlinedIconButton(
+                onClick = { if (clampedFloor > 1) onFloorChange(clampedFloor - 1) },
+                modifier = Modifier.size(34.dp)
+            ) {
+                Icon(Icons.Default.Remove, contentDescription = "减一层", modifier = Modifier.size(16.dp))
+            }
+
+            Slider(
+                value = clampedFloor.toFloat(),
+                onValueChange = { v -> onFloorChange(v.roundToInt().coerceIn(1, maxFloor)) },
+                valueRange = 1f..maxFloor.toFloat(),
+                steps = (maxFloor - 2).coerceAtLeast(0),
+                colors = SliderDefaults.colors(
+                    thumbColor = YiJuPrimary,
+                    activeTrackColor = YiJuPrimary
+                ),
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(horizontal = 8.dp)
+            )
+
+            OutlinedIconButton(
+                onClick = { if (clampedFloor < maxFloor) onFloorChange(clampedFloor + 1) },
+                modifier = Modifier.size(34.dp)
+            ) {
+                Icon(Icons.Default.Add, contentDescription = "加一层", modifier = Modifier.size(16.dp))
+            }
+        }
+    }
+}
+
+/**
+ * 详情复盘页专属的三阶演进评级面板（初评 -> 二评朋友商议 -> 终评砍价）
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -245,7 +288,6 @@ fun ThreeStageRatingPanel(
     finalRating: FinalRating,
     finalBargainPriceText: String,
     finalBargainTerms: String,
-    expandLaterStagesByDefault: Boolean,
     onFirstRatingChange: (FirstRating) -> Unit,
     onSecondRatingChange: (SecondRating) -> Unit,
     onDiscussNoteChange: (String) -> Unit,
@@ -254,204 +296,99 @@ fun ThreeStageRatingPanel(
     onFinalBargainTermsChange: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var showAdvancedStages by remember {
-        mutableStateOf(
-            expandLaterStagesByDefault ||
-                secondRating != SecondRating.PENDING ||
-                finalRating != FinalRating.NONE ||
-                discussNote.isNotBlank()
-        )
-    }
-
     Card(
         modifier = modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = Color.White),
-        shape = RoundedCornerShape(16.dp),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+        shape = RoundedCornerShape(14.dp),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.5.dp)
     ) {
-        Column(modifier = Modifier.padding(14.dp)) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
             Text(
-                text = "🎯 多轮意向定级（决策漏斗）",
-                style = MaterialTheme.typography.titleMedium,
+                text = "🎯 多轮评级（点击即自动存档）",
+                style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.Bold
             )
-            Text(
-                text = "现场先给第一眼直觉初评；回家和朋友算完总账再做二评与砍价终评",
-                fontSize = 12.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
 
-            Spacer(modifier = Modifier.height(12.dp))
-
-            // 阶段一：现场直觉初评
-            Text(
-                text = "① 一评 · 看房现场直觉",
-                fontWeight = FontWeight.SemiBold,
-                fontSize = 13.5.sp,
-                color = YiJuPrimary
-            )
-            Spacer(modifier = Modifier.height(6.dp))
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                FirstRating.entries.forEach { option ->
-                    val selected = firstRating == option
-                    FilterChip(
-                        selected = selected,
-                        onClick = { onFirstRatingChange(option) },
-                        label = {
-                            Text(
-                                text = "${option.emoji} ${option.label}",
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-                                modifier = Modifier.padding(vertical = 4.dp)
+            // 1. 现场初评
+            Column {
+                Text("① 现场初评", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FirstRating.entries.forEach { opt ->
+                        FilterChip(
+                            selected = firstRating == opt,
+                            onClick = { onFirstRatingChange(opt) },
+                            label = { Text("${opt.emoji} ${opt.label}", fontSize = 12.5.sp) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = YiJuPrimarySoft,
+                                selectedLabelColor = YiJuPrimary
                             )
-                        },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = YiJuPrimarySoft,
-                            selectedLabelColor = YiJuPrimary
                         )
-                    )
+                    }
                 }
             }
 
-            Spacer(modifier = Modifier.height(8.dp))
-
-            if (!showAdvancedStages) {
-                TextButton(
-                    onClick = { showAdvancedStages = true },
-                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp)
-                ) {
-                    Icon(Icons.Default.ExpandMore, contentDescription = null)
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("展开「② 朋友商议二评 & ③ 复看砍价终评」")
-                }
-            } else {
-                if (!expandLaterStagesByDefault) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.End
-                    ) {
-                        TextButton(onClick = { showAdvancedStages = false }) {
-                            Icon(Icons.Default.ExpandLess, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Text("收起后续评级", fontSize = 12.sp)
-                        }
+            // 2. 朋友商议二评
+            Column {
+                Text("② 朋友商量二次评级", fontSize = 12.sp, color = SuccessGreen, fontWeight = FontWeight.SemiBold)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SecondRating.entries.forEach { opt ->
+                        FilterChip(
+                            selected = secondRating == opt,
+                            onClick = { onSecondRatingChange(opt) },
+                            label = { Text("${opt.emoji} ${opt.label}", fontSize = 12.5.sp) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = SuccessGreenSoft,
+                                selectedLabelColor = SuccessGreen
+                            )
+                        )
                     }
                 }
-
-                // 阶段二：回家与朋友/家人商议复评
-                Surface(
-                    color = Color(0xFFF8FAFC),
-                    shape = RoundedCornerShape(12.dp),
+                OutlinedTextField(
+                    value = discussNote,
+                    onValueChange = onDiscussNoteChange,
+                    placeholder = { Text("商量意见（如：水电太贵劝退 / 性价比最高）", fontSize = 12.5.sp) },
+                    singleLine = true,
                     modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(modifier = Modifier.padding(12.dp)) {
-                        Text(
-                            text = "② 二评 · 回家算总账 & 和朋友商量结论",
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 13.5.sp,
-                            color = SuccessGreen
+                )
+            }
+
+            // 3. 终评砍价
+            Column {
+                Text("③ 复看与砍价终评", fontSize = 12.sp, color = PurpleAccent, fontWeight = FontWeight.SemiBold)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FinalRating.entries.forEach { opt ->
+                        FilterChip(
+                            selected = finalRating == opt,
+                            onClick = { onFinalRatingChange(opt) },
+                            label = { Text("${opt.emoji} ${opt.label}", fontSize = 12.5.sp) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = PurpleAccentSoft,
+                                selectedLabelColor = PurpleAccent
+                            )
                         )
-                        Spacer(modifier = Modifier.height(6.dp))
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            SecondRating.entries.forEach { option ->
-                                val selected = secondRating == option
-                                FilterChip(
-                                    selected = selected,
-                                    onClick = { onSecondRatingChange(option) },
-                                    label = {
-                                        Text(
-                                            text = "${option.emoji} ${option.label}",
-                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
-                                        )
-                                    },
-                                    colors = FilterChipDefaults.filterChipColors(
-                                        selectedContainerColor = SuccessGreenSoft,
-                                        selectedLabelColor = SuccessGreen
-                                    )
-                                )
-                            }
-                        }
-                        Spacer(modifier = Modifier.height(8.dp))
+                    }
+                }
+                if (finalRating == FinalRating.TO_REVISIT || finalRating == FinalRating.READY_SIGN) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedTextField(
-                            value = discussNote,
-                            onValueChange = onDiscussNoteChange,
-                            label = { Text("💬 朋友/家人参谋意见 & 纠结点") },
-                            placeholder = { Text("如：朋友提醒1.5电费夏天太贵；或算完总价性价比第一！") },
-                            modifier = Modifier.fillMaxWidth(),
-                            minLines = 1,
-                            maxLines = 3
+                            value = finalBargainPriceText,
+                            onValueChange = { v -> onFinalBargainPriceChange(v.filter { it.isDigit() }) },
+                            label = { Text("砍后价(元)") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            singleLine = true,
+                            modifier = Modifier.weight(0.4f)
                         )
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(10.dp))
-
-                // 阶段三：决胜轮（夜看复查 + 砍价定夺）
-                Surface(
-                    color = Color(0xFFFAF5FF),
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(modifier = Modifier.padding(12.dp)) {
-                        Text(
-                            text = "③ 终评 · 复看(夜看噪音) & 砍价定夺决胜轮",
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 13.5.sp,
-                            color = PurpleAccent
+                        OutlinedTextField(
+                            value = finalBargainTerms,
+                            onValueChange = onFinalBargainTermsChange,
+                            label = { Text("谈妥条件") },
+                            singleLine = true,
+                            modifier = Modifier.weight(0.6f)
                         )
-                        Spacer(modifier = Modifier.height(6.dp))
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            FinalRating.entries.forEach { option ->
-                                val selected = finalRating == option
-                                FilterChip(
-                                    selected = selected,
-                                    onClick = { onFinalRatingChange(option) },
-                                    label = {
-                                        Text(
-                                            text = "${option.emoji} ${option.label}",
-                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
-                                        )
-                                    },
-                                    colors = FilterChipDefaults.filterChipColors(
-                                        selectedContainerColor = PurpleAccentSoft,
-                                        selectedLabelColor = PurpleAccent
-                                    )
-                                )
-                            }
-                        }
-
-                        if (finalRating == FinalRating.TO_REVISIT || finalRating == FinalRating.READY_SIGN) {
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                OutlinedTextField(
-                                    value = finalBargainPriceText,
-                                    onValueChange = { v -> onFinalBargainPriceChange(v.filter { it.isDigit() }) },
-                                    label = { Text("砍后底价(元/月)") },
-                                    placeholder = { Text("如 1650") },
-                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                    singleLine = true,
-                                    modifier = Modifier.weight(0.42f)
-                                )
-                                OutlinedTextField(
-                                    value = finalBargainTerms,
-                                    onValueChange = onFinalBargainTermsChange,
-                                    label = { Text("谈妥条件") },
-                                    placeholder = { Text("如 包管理费+免租3天") },
-                                    singleLine = true,
-                                    modifier = Modifier.weight(0.58f)
-                                )
-                            }
-                        }
                     }
                 }
             }
@@ -460,7 +397,7 @@ fun ThreeStageRatingPanel(
 }
 
 /**
- * 全屏双指缩放 + 左右滑动看图器（方便放大看清招租牌电话、空调能效贴纸、墙角霉点）
+ * 全屏双指缩放 + 左右滑动看图器
  */
 @Composable
 fun ZoomablePhotoViewerDialog(
@@ -515,18 +452,14 @@ fun ZoomablePhotoViewerDialog(
                             detectTransformGestures { _, pan, zoom, _ ->
                                 val newScale = (scale * zoom).coerceIn(1f, 4.5f)
                                 scale = newScale
-                                if (newScale <= 1.02f) {
-                                    offset = Offset.Zero
-                                } else {
-                                    offset += pan
-                                }
+                                if (newScale <= 1.02f) offset = Offset.Zero else offset += pan
                             }
                         },
                     contentAlignment = Alignment.Center
                 ) {
                     AsyncImage(
                         model = File(photo.filePath),
-                        contentDescription = photo.zone.label,
+                        contentDescription = "看房大图",
                         contentScale = ContentScale.Fit,
                         modifier = Modifier
                             .fillMaxSize()
@@ -540,13 +473,11 @@ fun ZoomablePhotoViewerDialog(
                 }
             }
 
-            // 顶部返回与部位指示栏
-            val currentPhoto = photos[pagerState.currentPage]
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .statusBarsPadding()
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Surface(
@@ -554,11 +485,11 @@ fun ZoomablePhotoViewerDialog(
                     shape = RoundedCornerShape(50)
                 ) {
                     Text(
-                        text = "${currentPhoto.zone.emoji} ${currentPhoto.zone.label}  ·  ${pagerState.currentPage + 1} / ${photos.size}",
+                        text = "${pagerState.currentPage + 1} / ${photos.size}",
                         color = Color.White,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
                     )
                 }
                 Spacer(modifier = Modifier.weight(1f))
@@ -567,7 +498,7 @@ fun ZoomablePhotoViewerDialog(
                     shape = CircleShape,
                     color = Color.Black.copy(alpha = 0.6f),
                     contentColor = Color.White,
-                    modifier = Modifier.size(38.dp)
+                    modifier = Modifier.size(36.dp)
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(Icons.Default.Close, contentDescription = "关闭")
@@ -575,11 +506,10 @@ fun ZoomablePhotoViewerDialog(
                 }
             }
 
-            // 底部提示
             Text(
-                text = "左右滑动切换照片 · 双击或双指捏合放大看细节",
-                color = Color.White.copy(alpha = 0.72f),
-                fontSize = 12.sp,
+                text = "左右滑动翻页 · 双指或双击缩放",
+                color = Color.White.copy(alpha = 0.65f),
+                fontSize = 11.5.sp,
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .navigationBarsPadding()

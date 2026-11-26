@@ -5,10 +5,12 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -67,159 +69,156 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * 顶部常驻的醒目现场录音实况横幅（带呼吸灯动画、暂停/继续与一键保存该段录音）
+ * v2.0 极简版：全局唯一的「全程看房录音栏」（位于新建看房页最顶部）
+ * 进门前点一次开始，全程后台保活跟录；看完房在最后点暂停或结束（或直接保存房源自动归档）。
  */
 @Composable
-fun FloatingRecordingBanner(
+fun SessionRecordingTopBar(
     recordingState: RecordingUiState,
+    savedAudioCount: Int,
+    onStartRecording: () -> Unit,
     onTogglePause: () -> Unit,
-    onStopAndSave: () -> Unit,
+    onFinishRecording: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    if (!recordingState.isRecording) return
-
-    val infiniteTransition = rememberInfiniteTransition(label = "rec_pulse")
-    val dotAlpha by infiniteTransition.animateFloat(
-        initialValue = 1f,
-        targetValue = 0.25f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(650),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "pulse_alpha"
-    )
-
-    Surface(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 6.dp),
-        color = Color(0xFFB91C1C),
-        contentColor = Color.White,
-        shape = RoundedCornerShape(14.dp),
-        shadowElevation = 6.dp
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(11.dp)
-                    .alpha(if (recordingState.isPaused) 0.5f else dotAlpha)
-                    .background(Color(0xFFFCA5A5), CircleShape)
-            )
-            Spacer(modifier = Modifier.width(8.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = if (recordingState.isPaused) {
-                        "⏸ 录音已暂停 · ${ImageStorageHelper.formatDuration(recordingState.elapsedMs)}"
-                    } else {
-                        "🔴 现场录音留证中 · ${ImageStorageHelper.formatDuration(recordingState.elapsedMs)}"
-                    },
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 14.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = "${recordingState.zoneLabel} · 拍照或锁屏均不断录",
-                    fontSize = 11.sp,
-                    color = Color(0xFFFECACA),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            Spacer(modifier = Modifier.width(6.dp))
-            FilledTonalButton(
-                onClick = onTogglePause,
-                colors = ButtonDefaults.filledTonalButtonColors(
-                    containerColor = Color.White.copy(alpha = 0.18f),
-                    contentColor = Color.White
-                ),
-                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 6.dp)
-            ) {
-                Icon(
-                    imageVector = if (recordingState.isPaused) Icons.Default.PlayArrow else Icons.Default.Pause,
-                    contentDescription = null,
-                    modifier = Modifier.size(16.dp)
-                )
-                Spacer(modifier = Modifier.width(3.dp))
-                Text(if (recordingState.isPaused) "继续" else "暂停", fontSize = 12.sp)
-            }
-            Spacer(modifier = Modifier.width(6.dp))
-            Button(
-                onClick = onStopAndSave,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = Color.White,
-                    contentColor = Color(0xFFB91C1C)
-                ),
-                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 11.dp, vertical = 6.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Stop,
-                    contentDescription = null,
-                    modifier = Modifier.size(16.dp)
-                )
-                Spacer(modifier = Modifier.width(3.dp))
-                Text("存一段", fontWeight = FontWeight.Bold, fontSize = 12.sp)
-            }
-        }
-    }
-}
-
-/**
- * 醒目录音快捷开关胶囊（嵌在每个提问区域右上角，大拇指一按即录）
- */
-@Composable
-fun ProminentRecordSwitchButton(
-    isRecording: Boolean,
-    zoneLabel: String,
-    onStartRecord: (String) -> Unit,
-    onStopAndSave: () -> Unit
-) {
-    if (isRecording) {
-        Button(
-            onClick = onStopAndSave,
-            colors = ButtonDefaults.buttonColors(
-                containerColor = DangerRed,
-                contentColor = Color.White
+    if (recordingState.isRecording) {
+        val infiniteTransition = rememberInfiniteTransition(label = "rec_pulse")
+        val dotAlpha by infiniteTransition.animateFloat(
+            initialValue = 1f,
+            targetValue = 0.25f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(650),
+                repeatMode = RepeatMode.Reverse
             ),
-            shape = RoundedCornerShape(50),
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+            label = "pulse_alpha"
+        )
+
+        Surface(
+            modifier = modifier.fillMaxWidth(),
+            color = Color(0xFFB91C1C),
+            contentColor = Color.White,
+            shape = RoundedCornerShape(14.dp),
+            shadowElevation = 3.dp
         ) {
-            Icon(Icons.Default.Stop, contentDescription = null, modifier = Modifier.size(16.dp))
-            Spacer(modifier = Modifier.width(4.dp))
-            Text("录音中·点此存档", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(10.dp)
+                        .alpha(if (recordingState.isPaused) 0.45f else dotAlpha)
+                        .background(Color(0xFFFCA5A5), CircleShape)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = if (recordingState.isPaused) {
+                            "录音已暂停  ${ImageStorageHelper.formatDuration(recordingState.elapsedMs)}"
+                        } else {
+                            "全程录音中  ${ImageStorageHelper.formatDuration(recordingState.elapsedMs)}"
+                        },
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.5.sp
+                    )
+                    Text(
+                        text = "拍照或锁屏均不断录 · 保存房源自动存档",
+                        fontSize = 11.sp,
+                        color = Color(0xFFFECACA),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                FilledTonalButton(
+                    onClick = onTogglePause,
+                    colors = ButtonDefaults.filledTonalButtonColors(
+                        containerColor = Color.White.copy(alpha = 0.2f),
+                        contentColor = Color.White
+                    ),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                ) {
+                    Icon(
+                        imageVector = if (recordingState.isPaused) Icons.Default.PlayArrow else Icons.Default.Pause,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(3.dp))
+                    Text(if (recordingState.isPaused) "继续" else "暂停", fontSize = 12.5.sp)
+                }
+                Spacer(modifier = Modifier.width(6.dp))
+                Button(
+                    onClick = onFinishRecording,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color.White,
+                        contentColor = Color(0xFFB91C1C)
+                    ),
+                    contentPadding = PaddingValues(horizontal = 11.dp, vertical = 6.dp)
+                ) {
+                    Icon(Icons.Default.Stop, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(3.dp))
+                    Text("结束", fontWeight = FontWeight.Bold, fontSize = 12.5.sp)
+                }
+            }
         }
     } else {
-        Button(
-            onClick = { onStartRecord(zoneLabel) },
-            colors = ButtonDefaults.buttonColors(
-                containerColor = DangerRedSoft,
-                contentColor = DangerRed
-            ),
-            shape = RoundedCornerShape(50),
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+        Surface(
+            modifier = modifier.fillMaxWidth(),
+            color = Color.White,
+            shape = RoundedCornerShape(14.dp),
+            border = BorderStroke(1.dp, Color(0xFFE2E8F0))
         ) {
-            Icon(Icons.Default.Mic, contentDescription = null, modifier = Modifier.size(16.dp))
-            Spacer(modifier = Modifier.width(4.dp))
-            Text("点此录音留证", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Mic,
+                    contentDescription = null,
+                    tint = DangerRed,
+                    modifier = Modifier.size(22.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = if (savedAudioCount > 0) "全程看房录音（已存 ${savedAudioCount} 段）" else "全程看房录音",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.5.sp
+                    )
+                    Text(
+                        text = "进门前开启，全程录完结束存档",
+                        fontSize = 11.5.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Button(
+                    onClick = onStartRecording,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = DangerRedSoft,
+                        contentColor = DangerRed
+                    ),
+                    shape = RoundedCornerShape(50),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 7.dp)
+                ) {
+                    Icon(Icons.Default.Mic, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(if (savedAudioCount > 0) "继续加录" else "开始录音", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                }
+            }
         }
     }
 }
 
 /**
- * 本套房源看房录音存档区（支持可拖拽进度条复盘回放、改备注标题、导出原文件防扯皮、删除）
+ * 录音存档回放列表（用于详情页复盘与导出防扯皮）
  */
 @Composable
 fun AudioArchiveSection(
     audios: List<HouseAudio>,
     playbackState: AudioPlaybackState,
-    isRecording: Boolean,
-    onStartNewRecord: () -> Unit,
-    onStopRecording: () -> Unit,
     onTogglePlay: (HouseAudio) -> Unit,
     onSeekFraction: (HouseAudio, Float) -> Unit,
     onRenameAudio: (HouseAudio, String) -> Unit,
@@ -227,189 +226,126 @@ fun AudioArchiveSection(
     onDeleteAudio: ((HouseAudio) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
+    if (audios.isEmpty()) return
+
     var editingAudio by remember { mutableStateOf<HouseAudio?>(null) }
     var editingTitle by remember { mutableStateOf("") }
 
     Card(
         modifier = modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = Color.White),
-        shape = RoundedCornerShape(16.dp),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+        shape = RoundedCornerShape(14.dp),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.5.dp)
     ) {
         Column(modifier = Modifier.padding(14.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(
-                    imageVector = Icons.Default.GraphicEq,
-                    contentDescription = null,
-                    tint = DangerRed,
-                    modifier = Modifier.size(22.dp)
-                )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.GraphicEq, contentDescription = null, tint = DangerRed, modifier = Modifier.size(20.dp))
                 Spacer(modifier = Modifier.width(6.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "现场看房录音存档 (${audios.size}段)",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = "口头承诺包修家电、免费转租、退押金留证防扯皮",
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                ProminentRecordSwitchButton(
-                    isRecording = isRecording,
-                    zoneLabel = "综合沟通",
-                    onStartRecord = { onStartNewRecord() },
-                    onStopAndSave = onStopRecording
+                Text(
+                    text = "看房录音存档 (${audios.size})",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold
                 )
             }
 
-            if (audios.isEmpty()) {
-                Spacer(modifier = Modifier.height(10.dp))
-                Surface(
-                    color = Color(0xFFF8FAFC),
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        text = "暂无录音存档。开口问房东水电、维修、转租前，随手点右上角「点此录音留证」即可录下原话。",
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(12.dp)
-                    )
-                }
-            } else {
-                Spacer(modifier = Modifier.height(10.dp))
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    audios.forEach { audio ->
-                        val isThisActive = playbackState.playingPath == audio.filePath
-                        val isThisPlaying = isThisActive && playbackState.isPlaying
-                        val totalDur = if (isThisActive && playbackState.durationMs > 0) {
-                            playbackState.durationMs
-                        } else {
-                            audio.durationMs.coerceAtLeast(1000L)
-                        }
-                        val currentPos = if (isThisActive) playbackState.currentPositionMs else 0L
-                        val progress = (currentPos.toFloat() / totalDur.toFloat()).coerceIn(0f, 1f)
-                        val dateText = remember(audio.createdAt) {
-                            SimpleDateFormat("MM-dd HH:mm", Locale.CHINA).format(Date(audio.createdAt))
-                        }
+            Spacer(modifier = Modifier.height(10.dp))
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                audios.forEach { audio ->
+                    val isThisActive = playbackState.playingPath == audio.filePath
+                    val isThisPlaying = isThisActive && playbackState.isPlaying
+                    val totalDur = if (isThisActive && playbackState.durationMs > 0) {
+                        playbackState.durationMs
+                    } else {
+                        audio.durationMs.coerceAtLeast(1000L)
+                    }
+                    val currentPos = if (isThisActive) playbackState.currentPositionMs else 0L
+                    val progress = (currentPos.toFloat() / totalDur.toFloat()).coerceIn(0f, 1f)
+                    val dateText = remember(audio.createdAt) {
+                        SimpleDateFormat("MM-dd HH:mm", Locale.CHINA).format(Date(audio.createdAt))
+                    }
 
-                        Surface(
-                            color = if (isThisActive) Color(0xFFF0FDFA) else Color(0xFFF8FAFC),
-                            shape = RoundedCornerShape(12.dp),
-                            border = androidx.compose.foundation.BorderStroke(
-                                1.dp,
-                                if (isThisActive) YiJuPrimary.copy(alpha = 0.4f) else Color(0xFFE2E8F0)
-                            )
-                        ) {
-                            Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Surface(
-                                        onClick = { onTogglePlay(audio) },
-                                        shape = CircleShape,
-                                        color = YiJuPrimary,
-                                        contentColor = Color.White,
-                                        modifier = Modifier.size(38.dp)
-                                    ) {
-                                        Box(contentAlignment = Alignment.Center) {
-                                            Icon(
-                                                imageVector = if (isThisPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                                                contentDescription = "播放或暂停"
-                                            )
-                                        }
-                                    }
-                                    Spacer(modifier = Modifier.width(10.dp))
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = audio.title,
-                                            fontWeight = FontWeight.SemiBold,
-                                            fontSize = 14.sp,
-                                            maxLines = 2,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Text(
-                                            text = "$dateText · ${audio.zoneLabel} · 时长 ${ImageStorageHelper.formatDuration(totalDur)}",
-                                            fontSize = 11.sp,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                    IconButton(
-                                        onClick = {
-                                            editingAudio = audio
-                                            editingTitle = audio.title
-                                        },
-                                        modifier = Modifier.size(34.dp)
-                                    ) {
-                                        Icon(
-                                            Icons.Default.Edit,
-                                            contentDescription = "改备注名",
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    }
-                                    IconButton(
-                                        onClick = { onShareAudio(audio) },
-                                        modifier = Modifier.size(34.dp)
-                                    ) {
-                                        Icon(
-                                            Icons.Default.Share,
-                                            contentDescription = "导出原声文件",
-                                            tint = YiJuPrimary,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    }
-                                    if (onDeleteAudio != null) {
-                                        IconButton(
-                                            onClick = { onDeleteAudio(audio) },
-                                            modifier = Modifier.size(34.dp)
-                                        ) {
-                                            Icon(
-                                                Icons.Default.DeleteOutline,
-                                                contentDescription = "删除录音",
-                                                tint = DangerRed,
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                        }
-                                    }
-                                }
-
-                                // 可拖拽复听进度条
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically
+                    Surface(
+                        color = if (isThisActive) Color(0xFFF0FDFA) else Color(0xFFF8FAFC),
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, Color(0xFFE2E8F0))
+                    ) {
+                        Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Surface(
+                                    onClick = { onTogglePlay(audio) },
+                                    shape = CircleShape,
+                                    color = YiJuPrimary,
+                                    contentColor = Color.White,
+                                    modifier = Modifier.size(34.dp)
                                 ) {
-                                    Text(
-                                        text = ImageStorageHelper.formatDuration(currentPos),
-                                        fontSize = 11.sp,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                    Slider(
-                                        value = progress,
-                                        onValueChange = { frac ->
-                                            if (!isThisActive) {
-                                                onTogglePlay(audio)
-                                            }
-                                            onSeekFraction(audio, frac)
-                                        },
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .padding(horizontal = 6.dp),
-                                        colors = SliderDefaults.colors(
-                                            thumbColor = YiJuPrimary,
-                                            activeTrackColor = YiJuPrimary
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = if (isThisPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                                            contentDescription = "播放暂停",
+                                            modifier = Modifier.size(18.dp)
                                         )
+                                    }
+                                }
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = audio.title,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 13.5.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                     Text(
-                                        text = ImageStorageHelper.formatDuration(totalDur),
+                                        text = "$dateText · ${ImageStorageHelper.formatDuration(totalDur)}",
                                         fontSize = 11.sp,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
+                                IconButton(
+                                    onClick = {
+                                        editingAudio = audio
+                                        editingTitle = audio.title
+                                    },
+                                    modifier = Modifier.size(32.dp)
+                                ) {
+                                    Icon(Icons.Default.Edit, contentDescription = "改名", modifier = Modifier.size(17.dp))
+                                }
+                                IconButton(
+                                    onClick = { onShareAudio(audio) },
+                                    modifier = Modifier.size(32.dp)
+                                ) {
+                                    Icon(Icons.Default.Share, contentDescription = "导出", tint = YiJuPrimary, modifier = Modifier.size(17.dp))
+                                }
+                                if (onDeleteAudio != null) {
+                                    IconButton(
+                                        onClick = { onDeleteAudio(audio) },
+                                        modifier = Modifier.size(32.dp)
+                                    ) {
+                                        Icon(Icons.Default.DeleteOutline, contentDescription = "删除", tint = DangerRed, modifier = Modifier.size(17.dp))
+                                    }
+                                }
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(ImageStorageHelper.formatDuration(currentPos), fontSize = 10.5.sp)
+                                Slider(
+                                    value = progress,
+                                    onValueChange = { frac ->
+                                        if (!isThisActive) onTogglePlay(audio)
+                                        onSeekFraction(audio, frac)
+                                    },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(horizontal = 6.dp),
+                                    colors = SliderDefaults.colors(
+                                        thumbColor = YiJuPrimary,
+                                        activeTrackColor = YiJuPrimary
+                                    )
+                                )
+                                Text(ImageStorageHelper.formatDuration(totalDur), fontSize = 10.5.sp)
                             }
                         }
                     }
@@ -421,12 +357,11 @@ fun AudioArchiveSection(
     if (editingAudio != null) {
         AlertDialog(
             onDismissRequest = { editingAudio = null },
-            title = { Text("修改录音备注标题") },
+            title = { Text("修改录音备注") },
             text = {
                 OutlinedTextField(
                     value = editingTitle,
                     onValueChange = { editingTitle = it },
-                    label = { Text("例如：承诺空调坏了包修+免费转租") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -438,14 +373,10 @@ fun AudioArchiveSection(
                         onRenameAudio(target, editingTitle.trim())
                     }
                     editingAudio = null
-                }) {
-                    Text("保存")
-                }
+                }) { Text("保存") }
             },
             dismissButton = {
-                TextButton(onClick = { editingAudio = null }) {
-                    Text("取消")
-                }
+                TextButton(onClick = { editingAudio = null }) { Text("取消") }
             }
         )
     }

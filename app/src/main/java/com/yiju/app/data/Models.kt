@@ -264,11 +264,9 @@ data class HouseRecord(
             return finalRating.scoreWeight + secondRating.scoreWeight + firstRating.scoreWeight
         }
 
-    /** 封面首图：优先房间内部 -> 楼下外观 -> 任意照片 */
+    /** 封面首图：直接取第一张实拍图 */
     val coverPhotoPath: String?
-        get() = photos.firstOrNull { it.zone == PhotoZone.ROOM }?.filePath
-            ?: photos.firstOrNull { it.zone == PhotoZone.DOWNSTAIRS }?.filePath
-            ?: photos.firstOrNull()?.filePath
+        get() = photos.firstOrNull()?.filePath
 
     /** 已标记「有坑」的问题数量 */
     val pitfallCount: Int
@@ -287,32 +285,10 @@ data class HouseRecord(
 }
 
 /**
- * 表单预设高频点选胶囊常量
+ * 极简高频点选胶囊常量
  */
 object PresetOptions {
-    val rentWays = listOf("单间(独卫)", "一室一厅", "两室一厅", "合租主卧", "合租次卧", "电梯公寓", "三室及以上")
-    val depositWays = listOf("押一付一", "押二付一", "押一付三", "半年付", "可短租/月付")
-    val landlordRoles = listOf("一手房东", "二房东/包租", "公寓管家", "中介(有中介费)")
-
-    val prosTags = listOf(
-        "☀️ 采光通透",
-        "🤫 安静不临街",
-        "🚇 近地铁/公交",
-        "❄️ 一级变频空调",
-        "🧺 家电齐全",
-        "🍳 可明火做饭",
-        "🛵 楼下好停车充电",
-        "🛡️ 门禁监控规范"
-    )
-
-    val consTags = listOf(
-        "🧱 握手楼挡光",
-        "📢 临街/夜宵吵",
-        "💧 偏潮湿/异味",
-        "🪜 步梯爬楼累",
-        "🌑 城中村巷子深",
-        "⚡ 水电刺客偏贵",
-        "📶 屋里信号弱",
-        "🪵 疑似隔断房"
-    )
+    val rentWays = listOf("单间", "一室一厅", "两室一厅", "合租", "公寓")
+    val depositWays = listOf("押一付一", "押二付一", "押一付三", "可短租")
+    val landlordRoles = listOf("房东直租", "二房东/管家", "中介")
 }
