@@ -145,6 +145,8 @@ fun HouseEditScreen(
     var landlordPhone by rememberSaveable { mutableStateOf("") }
     var landlordWechat by rememberSaveable { mutableStateOf("") }
     var landlordRole by rememberSaveable { mutableStateOf("房东直租") }
+    var landlordGroupId by rememberSaveable { mutableStateOf("") }
+    var landlordGroupName by rememberSaveable { mutableStateOf("") }
 
     var firstRatingName by rememberSaveable { mutableStateOf(FirstRating.BACKUP.name) }
     // 保留已有二评/终评数据，不在编辑保存时丢失
@@ -194,6 +196,8 @@ fun HouseEditScreen(
                 landlordPhone = h.landlordPhone
                 landlordWechat = h.landlordWechat
                 landlordRole = h.landlordRole
+                landlordGroupId = h.landlordGroupId
+                landlordGroupName = h.landlordGroupName
                 firstRatingName = h.firstRating.name
                 secondRatingName = h.secondRating.name
                 discussNote = h.discussNote
@@ -398,6 +402,8 @@ fun HouseEditScreen(
             landlordPhone = landlordPhone.trim(),
             landlordWechat = landlordWechat.trim(),
             landlordRole = landlordRole,
+            landlordGroupId = landlordGroupId,
+            landlordGroupName = landlordGroupName,
             firstRating = FirstRating.fromNameOrDefault(firstRatingName),
             secondRating = SecondRating.fromNameOrDefault(secondRatingName),
             discussNote = discussNote.trim(),
@@ -784,7 +790,12 @@ fun HouseEditScreen(
         ZoomablePhotoViewerDialog(
             photos = photos,
             initialIndex = previewPhotoIndex ?: 0,
-            onDismiss = { previewPhotoIndex = null }
+            onDismiss = { previewPhotoIndex = null },
+            onPhotosModified = { updated ->
+                photos.clear()
+                photos.addAll(updated)
+                hasUnsavedChanges = true
+            }
         )
     }
 

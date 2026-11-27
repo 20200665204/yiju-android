@@ -10,9 +10,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/**
- * 响应式房源数据仓库，向各界面提供实时刷新的 StateFlow 数据源
- */
 class HouseRepository private constructor(context: Context) {
 
     private val db = YiJuDatabase.getInstance(context)
@@ -44,6 +41,33 @@ class HouseRepository private constructor(context: Context) {
         _houses.value = db.getAllHouses()
         id
     }
+
+    suspend fun mergeHousesIntoLandlordGroup(houseIds: List<Long>, info: SharedLandlordInfo) =
+        withContext(Dispatchers.IO) {
+            db.mergeHousesIntoLandlordGroup(houseIds, info)
+            _houses.value = db.getAllHouses()
+        }
+
+    suspend fun updateLandlordGroupInfo(info: SharedLandlordInfo) = withContext(Dispatchers.IO) {
+        db.updateLandlordGroupInfo(info)
+        _houses.value = db.getAllHouses()
+    }
+
+    suspend fun removeHouseFromLandlordGroup(houseId: Long) = withContext(Dispatchers.IO) {
+        db.removeHouseFromLandlordGroup(houseId)
+        _houses.value = db.getAllHouses()
+    }
+
+    suspend fun dissolveLandlordGroup(groupId: String) = withContext(Dispatchers.IO) {
+        db.dissolveLandlordGroup(groupId)
+        _houses.value = db.getAllHouses()
+    }
+
+    suspend fun replaceHousePhotos(houseId: Long, updatedPhotos: List<HousePhoto>) =
+        withContext(Dispatchers.IO) {
+            db.replaceHousePhotos(houseId, updatedPhotos)
+            _houses.value = db.getAllHouses()
+        }
 
     suspend fun updateRatingsQuickly(
         houseId: Long,

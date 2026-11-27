@@ -11,7 +11,7 @@ import java.io.File
 
 /**
  * 「意居」本地离线 SQLite 数据库
- * 包含四张核心表：houses（房源主表）、house_photos（分部位照片表）、house_audios（现场录音存档表）、custom_questions（自定义必问表）
+ * DB_VERSION = 2：严格使用幂等 ALTER TABLE ADD COLUMN 平滑升级，100% 保留 v1.0 / v2.0 用户已有数据！
  */
 class YiJuDatabase private constructor(context: Context) :
     SQLiteOpenHelper(context.applicationContext, DB_NAME, null, DB_VERSION) {
@@ -44,7 +44,9 @@ class YiJuDatabase private constructor(context: Context) :
                 floor_number INTEGER NOT NULL DEFAULT 3,
                 landlord_phone TEXT NOT NULL DEFAULT '',
                 landlord_wechat TEXT NOT NULL DEFAULT '',
-                landlord_role TEXT NOT NULL DEFAULT '一手房东',
+                landlord_role TEXT NOT NULL DEFAULT '房东直租',
+                landlord_group_id TEXT NOT NULL DEFAULT '',
+                landlord_group_name TEXT NOT NULL DEFAULT '',
                 first_rating TEXT NOT NULL DEFAULT 'BACKUP',
                 second_rating TEXT NOT NULL DEFAULT 'PENDING',
                 discuss_note TEXT NOT NULL DEFAULT '',
@@ -67,6 +69,8 @@ class YiJuDatabase private constructor(context: Context) :
                 house_id INTEGER NOT NULL,
                 zone TEXT NOT NULL,
                 file_path TEXT NOT NULL,
+                caption TEXT NOT NULL DEFAULT '',
+                sort_order INTEGER NOT NULL DEFAULT 0,
                 created_at INTEGER NOT NULL,
                 FOREIGN KEY (house_id) REFERENCES houses(id) ON DELETE CASCADE
             )
@@ -105,13 +109,36 @@ class YiJuDatabase private constructor(context: Context) :
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        // 预留平滑升级扩展点
+        // 无损平滑增量迁移：严禁删除任何旧表或旧行！
+        if (oldVersion < 2) {
+            addColumnIfMissing(db, "houses", "landlord_group_id", "TEXT NOT NULL DEFAULT ''")
+            addColumnIfMissing(db, "houses", "landlord_group_name", "TEXT NOT NULL DEFAULT ''")
+            addColumnIfMissing(db, "house_photos", "caption", "TEXT NOT NULL DEFAULT ''")
+            addColumnIfMissing(db, "house_photos", "sort_order", "INTEGER NOT NULL DEFAULT 0")
+        }
+    }
+
+    private fun addColumnIfMissing(db: SQLiteDatabase, table: String, column: String, definition: String) {
+        val exists = db.rawQuery("PRAGMA table_info($table)", null).use { c ->
+            val nameIdx = c.getColumnIndex("name")
+            var found = false
+            while (c.moveToNext()) {
+                if (nameIdx >= 0 && c.getString(nameIdx).equals(column, ignoreCase = true)) {
+                    found = true
+                    break
+                }
+            }
+            found
+        }
+        if (!exists) {
+            db.execSQL("ALTER TABLE $table ADD COLUMN $column $definition")
+        }
     }
 
     fun getAllHouses(): List<HouseRecord> {
         val db = readableDatabase
         val photosByHouse = mutableMapOf<Long, MutableList<HousePhoto>>()
-        db.rawQuery("SELECT * FROM house_photos ORDER BY created_at ASC, id ASC", null).use { c ->
+        db.rawQuery("SELECT * FROM house_photos ORDER BY sort_order ASC, created_at ASC, id ASC", null).use { c ->
             while (c.moveToNext()) {
                 val photo = c.toHousePhoto()
                 photosByHouse.getOrPut(photo.houseId) { mutableListOf() }.add(photo)
@@ -145,7 +172,7 @@ class YiJuDatabase private constructor(context: Context) :
         val db = readableDatabase
         val photos = mutableListOf<HousePhoto>()
         db.rawQuery(
-            "SELECT * FROM house_photos WHERE house_id = ? ORDER BY created_at ASC, id ASC",
+            "SELECT * FROM house_photos WHERE house_id = ? ORDER BY sort_order ASC, created_at ASC, id ASC",
             arrayOf(houseId.toString())
         ).use { c ->
             while (c.moveToNext()) photos.add(c.toHousePhoto())
@@ -167,15 +194,11 @@ class YiJuDatabase private constructor(context: Context) :
         return null
     }
 
-    /**
-     * 新增或编辑保存房源（含照片列表与录音列表同步，并自动清理被移除的孤儿媒体文件）
-     */
     fun upsertHouse(record: HouseRecord): Long {
         val db = writableDatabase
         val now = System.currentTimeMillis()
         var savedId = record.id
 
-        // 先查出旧照片与旧录音文件路径，用于对比删除被用户移除的文件
         val oldPhotoPaths = mutableSetOf<String>()
         val oldAudioPaths = mutableSetOf<String>()
         if (savedId > 0L) {
@@ -207,6 +230,8 @@ class YiJuDatabase private constructor(context: Context) :
                 put("landlord_phone", record.landlordPhone)
                 put("landlord_wechat", record.landlordWechat)
                 put("landlord_role", record.landlordRole)
+                put("landlord_group_id", record.landlordGroupId)
+                put("landlord_group_name", record.landlordGroupName)
                 put("first_rating", record.firstRating.name)
                 put("second_rating", record.secondRating.name)
                 put("discuss_note", record.discussNote)
@@ -232,11 +257,13 @@ class YiJuDatabase private constructor(context: Context) :
                 db.delete("house_audios", "house_id = ?", arrayOf(savedId.toString()))
             }
 
-            record.photos.forEach { photo ->
+            record.photos.forEachIndexed { idx, photo ->
                 val pcv = ContentValues().apply {
                     put("house_id", savedId)
                     put("zone", photo.zone.name)
                     put("file_path", photo.filePath)
+                    put("caption", photo.caption)
+                    put("sort_order", idx)
                     put("created_at", photo.createdAt)
                 }
                 db.insertOrThrow("house_photos", null, pcv)
@@ -254,12 +281,27 @@ class YiJuDatabase private constructor(context: Context) :
                 db.insertOrThrow("house_audios", null, acv)
             }
 
+            // 如果这套房已属于某个同房东汇总组，且水电或联系方式有效，同步给同组其他房源保持一致
+            if (record.landlordGroupId.isNotBlank()) {
+                val syncCv = ContentValues().apply {
+                    put("landlord_group_name", record.landlordGroupName)
+                    putNullableDouble("electric_price", record.electricPrice)
+                    putNullableDouble("water_price", record.waterPrice)
+                    put("water_fixed_note", record.waterFixedNote)
+                    put("management_fee", record.managementFee)
+                    put("deposit_way", record.depositWay)
+                    if (record.landlordPhone.isNotBlank()) put("landlord_phone", record.landlordPhone)
+                    if (record.landlordWechat.isNotBlank()) put("landlord_wechat", record.landlordWechat)
+                    put("updated_at", now)
+                }
+                db.update("houses", syncCv, "landlord_group_id = ? AND id != ?", arrayOf(record.landlordGroupId, savedId.toString()))
+            }
+
             db.setTransactionSuccessful()
         } finally {
             db.endTransaction()
         }
 
-        // 事务成功后清理不再引用的磁盘文件
         val keptPhotoPaths = record.photos.map { it.filePath }.toSet()
         (oldPhotoPaths - keptPhotoPaths).forEach { safeDeleteFile(it) }
 
@@ -270,8 +312,126 @@ class YiJuDatabase private constructor(context: Context) :
     }
 
     /**
-     * 详情页边商量边实时更新三阶评级与商议备注（无需进入完整编辑页）
+     * 将勾选的多套房源合并为「同一房东汇总组」，并一键统一水电单价、杂费与电话
      */
+    fun mergeHousesIntoLandlordGroup(houseIds: List<Long>, info: SharedLandlordInfo) {
+        if (houseIds.isEmpty()) return
+        val db = writableDatabase
+        val now = System.currentTimeMillis()
+        db.beginTransaction()
+        try {
+            val cv = ContentValues().apply {
+                put("landlord_group_id", info.groupId)
+                put("landlord_group_name", info.groupName.trim())
+                putNullableDouble("electric_price", info.electricPrice)
+                putNullableDouble("water_price", info.waterPrice)
+                put("water_fixed_note", info.waterFixedNote.trim())
+                put("management_fee", info.managementFee)
+                put("internet_fee", 0)
+                if (info.depositWay.isNotBlank()) put("deposit_way", info.depositWay)
+                put("landlord_phone", info.landlordPhone.trim())
+                put("landlord_wechat", info.landlordWechat.trim())
+                put("updated_at", now)
+            }
+            houseIds.forEach { id ->
+                db.update("houses", cv, "id = ?", arrayOf(id.toString()))
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    /**
+     * 更新某个同房东汇总组的共享水电与联系信息
+     */
+    fun updateLandlordGroupInfo(info: SharedLandlordInfo) {
+        if (info.groupId.isBlank()) return
+        val cv = ContentValues().apply {
+            put("landlord_group_name", info.groupName.trim())
+            putNullableDouble("electric_price", info.electricPrice)
+            putNullableDouble("water_price", info.waterPrice)
+            put("water_fixed_note", info.waterFixedNote.trim())
+            put("management_fee", info.managementFee)
+            put("internet_fee", 0)
+            if (info.depositWay.isNotBlank()) put("deposit_way", info.depositWay)
+            put("landlord_phone", info.landlordPhone.trim())
+            put("landlord_wechat", info.landlordWechat.trim())
+            put("updated_at", System.currentTimeMillis())
+        }
+        writableDatabase.update("houses", cv, "landlord_group_id = ?", arrayOf(info.groupId))
+    }
+
+    /**
+     * 单套移出同房东组（防点错纠错：恢复为普通独立房源，照片水电全保留）
+     */
+    fun removeHouseFromLandlordGroup(houseId: Long) {
+        val db = writableDatabase
+        val target = getHouseById(houseId) ?: return
+        val oldGroupId = target.landlordGroupId
+        val cv = ContentValues().apply {
+            put("landlord_group_id", "")
+            put("landlord_group_name", "")
+            put("updated_at", System.currentTimeMillis())
+        }
+        db.update("houses", cv, "id = ?", arrayOf(houseId.toString()))
+
+        // 如果原组移出后只剩不到 2 套房，可保留或自动解绑孤单的最后 1 套，让列表更干净
+        if (oldGroupId.isNotBlank()) {
+            val remainCount = db.rawQuery(
+                "SELECT COUNT(*) FROM houses WHERE landlord_group_id = ?",
+                arrayOf(oldGroupId)
+            ).use { c -> if (c.moveToFirst()) c.getInt(0) else 0 }
+            if (remainCount <= 1) {
+                dissolveLandlordGroup(oldGroupId)
+            }
+        }
+    }
+
+    /**
+     * 整组拆散：将该房东组下所有房源全部恢复为独立房源卡片
+     */
+    fun dissolveLandlordGroup(groupId: String) {
+        if (groupId.isBlank()) return
+        val cv = ContentValues().apply {
+            put("landlord_group_id", "")
+            put("landlord_group_name", "")
+            put("updated_at", System.currentTimeMillis())
+        }
+        writableDatabase.update("houses", cv, "landlord_group_id = ?", arrayOf(groupId))
+    }
+
+    /**
+     * 详情页直接对照片列表进行增删、设封面重排或改单图备注
+     */
+    fun replaceHousePhotos(houseId: Long, updatedPhotos: List<HousePhoto>) {
+        val existing = getHouseById(houseId) ?: return
+        val oldPaths = existing.photos.map { it.filePath }.toSet()
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            db.delete("house_photos", "house_id = ?", arrayOf(houseId.toString()))
+            updatedPhotos.forEachIndexed { idx, p ->
+                val pcv = ContentValues().apply {
+                    put("house_id", houseId)
+                    put("zone", p.zone.name)
+                    put("file_path", p.filePath)
+                    put("caption", p.caption)
+                    put("sort_order", idx)
+                    put("created_at", p.createdAt)
+                }
+                db.insertOrThrow("house_photos", null, pcv)
+            }
+            val hcv = ContentValues().apply { put("updated_at", System.currentTimeMillis()) }
+            db.update("houses", hcv, "id = ?", arrayOf(houseId.toString()))
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+        val newPaths = updatedPhotos.map { it.filePath }.toSet()
+        (oldPaths - newPaths).forEach { safeDeleteFile(it) }
+    }
+
     fun updateRatingsQuickly(
         houseId: Long,
         firstRating: FirstRating,
@@ -297,27 +457,25 @@ class YiJuDatabase private constructor(context: Context) :
         writableDatabase.update("houses", cv, "id = ?", arrayOf(houseId.toString()))
     }
 
-    /**
-     * 修改某段现场录音的备注标题
-     */
     fun updateAudioTitle(audioId: Long, newTitle: String) {
-        val cv = ContentValues().apply {
-            put("title", newTitle.trim())
-        }
+        val cv = ContentValues().apply { put("title", newTitle.trim()) }
         writableDatabase.update("house_audios", cv, "id = ?", arrayOf(audioId.toString()))
     }
 
-    /**
-     * 删除整套房源，并清理其名下所有照片与录音文件
-     */
     fun deleteHouse(houseId: Long) {
         val existing = getHouseById(houseId)
+        val groupId = existing?.landlordGroupId.orEmpty()
         writableDatabase.delete("houses", "id = ?", arrayOf(houseId.toString()))
         existing?.photos?.forEach { safeDeleteFile(it.filePath) }
         existing?.audios?.forEach { safeDeleteFile(it.filePath) }
+        if (groupId.isNotBlank()) {
+            val remain = readableDatabase.rawQuery(
+                "SELECT COUNT(*) FROM houses WHERE landlord_group_id = ?",
+                arrayOf(groupId)
+            ).use { c -> if (c.moveToFirst()) c.getInt(0) else 0 }
+            if (remain <= 1) dissolveLandlordGroup(groupId)
+        }
     }
-
-    // ==================== 自定义必问词库 ====================
 
     fun getCustomQuestions(): List<PitfallQuestion> {
         val list = mutableListOf<PitfallQuestion>()
@@ -333,9 +491,9 @@ class YiJuDatabase private constructor(context: Context) :
                         id = id,
                         zone = zone,
                         weight = weight,
-                        badge = "⭐ 我的专属必问",
+                        badge = "⭐ 我的自定必问",
                         question = q,
-                        subTip = tip.ifBlank { "自定义重点关注项" },
+                        subTip = tip,
                         isCustom = true
                     )
                 )
@@ -349,7 +507,7 @@ class YiJuDatabase private constructor(context: Context) :
         val cv = ContentValues().apply {
             put("id", id)
             put("zone", zone.name)
-            put("weight", 98) // 用户自定义问题默认排在最前提醒
+            put("weight", 100)
             put("question", question.trim())
             put("sub_tip", subTip.trim())
             put("created_at", System.currentTimeMillis())
@@ -361,35 +519,45 @@ class YiJuDatabase private constructor(context: Context) :
         writableDatabase.delete("custom_questions", "id = ?", arrayOf(questionId))
     }
 
-    // ==================== 内部序列化辅助 ====================
-
     private fun ContentValues.putNullableDouble(key: String, value: Double?) {
         if (value != null) put(key, value) else putNull(key)
     }
 
     private fun Cursor.getNullableDouble(colName: String): Double? {
-        val idx = getColumnIndexOrThrow(colName)
-        return if (isNull(idx)) null else getDouble(idx)
+        val idx = getColumnIndex(colName)
+        return if (idx < 0 || isNull(idx)) null else getDouble(idx)
     }
 
     private fun Cursor.getNullableInt(colName: String): Int? {
-        val idx = getColumnIndexOrThrow(colName)
-        return if (isNull(idx)) null else getInt(idx)
+        val idx = getColumnIndex(colName)
+        return if (idx < 0 || isNull(idx)) null else getInt(idx)
+    }
+
+    private fun Cursor.getStringSafe(colName: String, defaultVal: String = ""): String {
+        val idx = getColumnIndex(colName)
+        return if (idx < 0 || isNull(idx)) defaultVal else getString(idx)
+    }
+
+    private fun Cursor.getIntSafe(colName: String, defaultVal: Int = 0): Int {
+        val idx = getColumnIndex(colName)
+        return if (idx < 0 || isNull(idx)) defaultVal else getInt(idx)
     }
 
     private fun Cursor.toHousePhoto(): HousePhoto = HousePhoto(
         id = getLong(getColumnIndexOrThrow("id")),
         houseId = getLong(getColumnIndexOrThrow("house_id")),
-        zone = PhotoZone.fromNameOrDefault(getString(getColumnIndexOrThrow("zone"))),
+        zone = PhotoZone.fromNameOrDefault(getStringSafe("zone")),
         filePath = getString(getColumnIndexOrThrow("file_path")),
+        caption = getStringSafe("caption", ""),
+        sortOrder = getIntSafe("sort_order", 0),
         createdAt = getLong(getColumnIndexOrThrow("created_at"))
     )
 
     private fun Cursor.toHouseAudio(): HouseAudio = HouseAudio(
         id = getLong(getColumnIndexOrThrow("id")),
         houseId = getLong(getColumnIndexOrThrow("house_id")),
-        zoneLabel = getString(getColumnIndexOrThrow("zone_label")),
-        title = getString(getColumnIndexOrThrow("title")),
+        zoneLabel = getStringSafe("zone_label"),
+        title = getStringSafe("title"),
         filePath = getString(getColumnIndexOrThrow("file_path")),
         durationMs = getLong(getColumnIndexOrThrow("duration_ms")),
         createdAt = getLong(getColumnIndexOrThrow("created_at"))
@@ -400,34 +568,36 @@ class YiJuDatabase private constructor(context: Context) :
         audios: List<HouseAudio>
     ): HouseRecord = HouseRecord(
         id = getLong(getColumnIndexOrThrow("id")),
-        addressDetail = getString(getColumnIndexOrThrow("address_detail")),
-        gpsAddress = getString(getColumnIndexOrThrow("gps_address")),
+        addressDetail = getStringSafe("address_detail"),
+        gpsAddress = getStringSafe("gps_address"),
         wgsLat = getNullableDouble("wgs_lat"),
         wgsLng = getNullableDouble("wgs_lng"),
         gcjLat = getNullableDouble("gcj_lat"),
         gcjLng = getNullableDouble("gcj_lng"),
-        monthlyRent = getInt(getColumnIndexOrThrow("monthly_rent")),
-        rentWay = getString(getColumnIndexOrThrow("rent_way")),
-        depositWay = getString(getColumnIndexOrThrow("deposit_way")),
+        monthlyRent = getIntSafe("monthly_rent", 0),
+        rentWay = getStringSafe("rent_way", "一室一厅"),
+        depositWay = getStringSafe("deposit_way", "押一付一"),
         waterPrice = getNullableDouble("water_price"),
         electricPrice = getNullableDouble("electric_price"),
-        waterFixedNote = getString(getColumnIndexOrThrow("water_fixed_note")),
-        managementFee = getInt(getColumnIndexOrThrow("management_fee")),
-        internetFee = getInt(getColumnIndexOrThrow("internet_fee")),
-        hasElevator = getInt(getColumnIndexOrThrow("has_elevator")) == 1,
-        floorNumber = getInt(getColumnIndexOrThrow("floor_number")),
-        landlordPhone = getString(getColumnIndexOrThrow("landlord_phone")),
-        landlordWechat = getString(getColumnIndexOrThrow("landlord_wechat")),
-        landlordRole = getString(getColumnIndexOrThrow("landlord_role")),
-        firstRating = FirstRating.fromNameOrDefault(getString(getColumnIndexOrThrow("first_rating"))),
-        secondRating = SecondRating.fromNameOrDefault(getString(getColumnIndexOrThrow("second_rating"))),
-        discussNote = getString(getColumnIndexOrThrow("discuss_note")),
-        finalRating = FinalRating.fromNameOrDefault(getString(getColumnIndexOrThrow("final_rating"))),
+        waterFixedNote = getStringSafe("water_fixed_note"),
+        managementFee = getIntSafe("management_fee", 0),
+        internetFee = getIntSafe("internet_fee", 0),
+        hasElevator = getIntSafe("has_elevator", 1) == 1,
+        floorNumber = getIntSafe("floor_number", 3),
+        landlordPhone = getStringSafe("landlord_phone"),
+        landlordWechat = getStringSafe("landlord_wechat"),
+        landlordRole = getStringSafe("landlord_role", "房东直租"),
+        landlordGroupId = getStringSafe("landlord_group_id", ""),
+        landlordGroupName = getStringSafe("landlord_group_name", ""),
+        firstRating = FirstRating.fromNameOrDefault(getStringSafe("first_rating", "BACKUP")),
+        secondRating = SecondRating.fromNameOrDefault(getStringSafe("second_rating", "PENDING")),
+        discussNote = getStringSafe("discuss_note"),
+        finalRating = FinalRating.fromNameOrDefault(getStringSafe("final_rating", "NONE")),
         finalBargainPrice = getNullableInt("final_bargain_price"),
-        finalBargainTerms = getString(getColumnIndexOrThrow("final_bargain_terms")),
-        prosConsTags = decodeStringList(getString(getColumnIndexOrThrow("pros_cons_tags_json"))),
-        questionMarks = decodeQuestionMarks(getString(getColumnIndexOrThrow("question_marks_json"))),
-        freeNote = getString(getColumnIndexOrThrow("free_note")),
+        finalBargainTerms = getStringSafe("final_bargain_terms"),
+        prosConsTags = decodeStringList(getStringSafe("pros_cons_tags_json", "[]")),
+        questionMarks = decodeQuestionMarks(getStringSafe("question_marks_json", "{}")),
+        freeNote = getStringSafe("free_note"),
         photos = photos,
         audios = audios,
         createdAt = getLong(getColumnIndexOrThrow("created_at")),
@@ -456,9 +626,7 @@ class YiJuDatabase private constructor(context: Context) :
     private fun encodeQuestionMarks(marks: Map<String, QuestionMarkState>): String {
         val obj = JSONObject()
         marks.forEach { (k, v) ->
-            if (v != QuestionMarkState.UNASKED) {
-                obj.put(k, v.name)
-            }
+            if (v != QuestionMarkState.UNASKED) obj.put(k, v.name)
         }
         return obj.toString()
     }
@@ -486,7 +654,7 @@ class YiJuDatabase private constructor(context: Context) :
 
     companion object {
         private const val DB_NAME = "yiju_houses.db"
-        private const val DB_VERSION = 1
+        private const val DB_VERSION = 2
 
         @Volatile
         private var INSTANCE: YiJuDatabase? = null

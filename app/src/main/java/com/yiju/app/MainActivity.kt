@@ -74,6 +74,11 @@ class MainActivity : ComponentActivity() {
                             houseId = houseId,
                             repository = repository,
                             onEditClick = { id -> navController.navigate("edit/$id") },
+                            onSwitchHouse = { nextId ->
+                                navController.navigate("detail/$nextId") {
+                                    popUpTo("home") { inclusive = false }
+                                }
+                            },
                             onNavigateBack = { navController.popBackStack() }
                         )
                     }

@@ -1,5 +1,12 @@
 package com.yiju.app.ui.screens
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -14,8 +21,6 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -24,6 +29,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.LinkOff
 import androidx.compose.material.icons.filled.Navigation
 import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material3.AlertDialog
@@ -51,34 +57,39 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil.compose.AsyncImage
+import androidx.core.content.ContextCompat
 import com.yiju.app.data.FinalRating
 import com.yiju.app.data.FirstRating
+import com.yiju.app.data.HousePhoto
 import com.yiju.app.data.HouseRecord
 import com.yiju.app.data.HouseRepository
+import com.yiju.app.data.PhotoZone
 import com.yiju.app.data.PitfallQuestionBank
 import com.yiju.app.data.QuestionMarkState
 import com.yiju.app.data.SecondRating
 import com.yiju.app.ui.components.AudioArchiveSection
 import com.yiju.app.ui.components.ThreeStageRatingPanel
+import com.yiju.app.ui.components.UnifiedPhotoStrip
 import com.yiju.app.ui.components.ZoomablePhotoViewerDialog
 import com.yiju.app.ui.theme.DangerRed
 import com.yiju.app.ui.theme.DangerRedSoft
 import com.yiju.app.ui.theme.SuccessGreen
 import com.yiju.app.ui.theme.SuccessGreenSoft
 import com.yiju.app.ui.theme.YiJuPrimary
+import com.yiju.app.ui.theme.YiJuPrimarySoft
 import com.yiju.app.util.AudioPlayerController
+import com.yiju.app.util.ImageStorageHelper
 import com.yiju.app.util.NavigationAndContactHelper
 import kotlinx.coroutines.launch
 import java.io.File
@@ -89,6 +100,7 @@ fun HouseDetailScreen(
     houseId: Long,
     repository: HouseRepository,
     onEditClick: (Long) -> Unit,
+    onSwitchHouse: (Long) -> Unit,
     onNavigateBack: () -> Unit
 ) {
     val context = LocalContext.current
@@ -100,6 +112,12 @@ fun HouseDetailScreen(
         allHouses.firstOrNull { it.id == houseId }
     }
 
+    val siblingHouses: List<HouseRecord> = remember(allHouses, house?.landlordGroupId, houseId) {
+        val gid = house?.landlordGroupId.orEmpty()
+        if (gid.isBlank()) emptyList()
+        else allHouses.filter { it.landlordGroupId == gid && it.id != houseId }
+    }
+
     val audioPlayer = remember { AudioPlayerController() }
     val playbackState by audioPlayer.state.collectAsState()
     DisposableEffect(Unit) {
@@ -108,6 +126,66 @@ fun HouseDetailScreen(
 
     var previewPhotoIndex by remember { mutableStateOf<Int?>(null) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
+
+    // 支持在详情页直接补拍或从相册补选照片
+    var pendingTempPath by rememberSaveable { mutableStateOf("") }
+    val takePictureLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.TakePicture()
+    ) { success ->
+        val cur = house
+        if (success && pendingTempPath.isNotBlank() && cur != null) {
+            scope.launch {
+                val savedPath = ImageStorageHelper.persistCapturedFile(context, File(pendingTempPath))
+                if (savedPath != null) {
+                    val added = HousePhoto(houseId = cur.id, zone = PhotoZone.ROOM, filePath = savedPath)
+                    repository.replaceHousePhotos(cur.id, cur.photos + added)
+                }
+            }
+        }
+    }
+
+    val cameraPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            val cap = ImageStorageHelper.createTempCameraCapture(context)
+            pendingTempPath = cap.file.absolutePath
+            takePictureLauncher.launch(cap.uri)
+        } else {
+            Toast.makeText(context, "需要相机权限才能补拍照片", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    fun triggerDetailCamera() {
+        val ok = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
+            PackageManager.PERMISSION_GRANTED
+        if (ok) {
+            val cap = ImageStorageHelper.createTempCameraCapture(context)
+            pendingTempPath = cap.file.absolutePath
+            takePictureLauncher.launch(cap.uri)
+        } else {
+            cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+        }
+    }
+
+    val pickGalleryLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = 12)
+    ) { uris ->
+        val cur = house
+        if (uris.isNotEmpty() && cur != null) {
+            scope.launch {
+                val newPhotos = mutableListOf<HousePhoto>()
+                uris.forEach { u ->
+                    ImageStorageHelper.persistGalleryUri(context, u)?.let { path ->
+                        newPhotos.add(HousePhoto(houseId = cur.id, zone = PhotoZone.ROOM, filePath = path))
+                    }
+                }
+                if (newPhotos.isNotEmpty()) {
+                    repository.replaceHousePhotos(cur.id, cur.photos + newPhotos)
+                }
+            }
+        }
+    }
 
     var localFirstRating by remember { mutableStateOf(FirstRating.BACKUP) }
     var localSecondRating by remember { mutableStateOf(SecondRating.PENDING) }
@@ -236,18 +314,28 @@ fun HouseDetailScreen(
                 .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            // 1. 实拍照片一排大图横向浏览（若有照片则置顶展示，一眼回顾房子长啥样）
-            if (house.photos.isNotEmpty()) {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    itemsIndexed(house.photos) { idx, p ->
-                        AsyncImage(
-                            model = File(p.filePath),
-                            contentDescription = "看房照",
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .size(width = 180.dp, height = 135.dp)
-                                .clip(RoundedCornerShape(14.dp))
-                                .clickable { previewPhotoIndex = idx }
+            // 1. 实拍照片与后续编辑/补拍卡
+            Card(
+                colors = CardDefaults.cardColors(containerColor = Color.White),
+                shape = RoundedCornerShape(14.dp),
+                elevation = CardDefaults.cardElevation(defaultElevation = 0.5.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(14.dp)) {
+                    UnifiedPhotoStrip(
+                        photos = house.photos,
+                        onTakePhotoClick = { triggerDetailCamera() },
+                        onPickGalleryClick = {
+                            pickGalleryLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                        },
+                        onPreviewPhoto = { idx -> previewPhotoIndex = idx }
+                    )
+                    if (house.photos.isNotEmpty()) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = "点开照片可双指缩放、边缘滑动切下一张，或设封面/旋转/圈重点",
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
@@ -322,15 +410,83 @@ fun HouseDetailScreen(
                     }
 
                     if (house.freeNote.isNotBlank()) {
-                        Text(
-                            text = "📝 ${house.freeNote}",
-                            fontSize = 13.sp
-                        )
+                        Text(text = "📝 ${house.freeNote}", fontSize = 13.sp)
                     }
                 }
             }
 
-            // 3. 看房录音回放与导出留证（有录音才展示，干净不占位）
+            // 3. 若已归入「同一房东汇总组」，展示同组其他房源互跳对比 + 一键移出防点错
+            if (house.landlordGroupId.isNotBlank()) {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = Color.White),
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, YiJuPrimary.copy(alpha = 0.35f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Surface(color = YiJuPrimarySoft, shape = RoundedCornerShape(6.dp)) {
+                                Text(
+                                    text = "同房东汇总：${house.landlordGroupName.ifBlank { "同一房东" }}",
+                                    color = YiJuPrimary,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                )
+                            }
+                            Spacer(modifier = Modifier.weight(1f))
+                            TextButton(
+                                onClick = {
+                                    scope.launch {
+                                        repository.removeHouseFromLandlordGroup(house.id)
+                                        Toast.makeText(context, "已移出该房东组，恢复独立", Toast.LENGTH_SHORT).show()
+                                    }
+                                },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                            ) {
+                                Icon(Icons.Default.LinkOff, contentDescription = null, modifier = Modifier.size(15.dp))
+                                Spacer(modifier = Modifier.width(3.dp))
+                                Text("移出此组", fontSize = 12.sp)
+                            }
+                        }
+
+                        siblingHouses.forEach { sib ->
+                            Surface(
+                                color = Color(0xFFF8FAFC),
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onSwitchHouse(sib.id) }
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = sib.displayTitle,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 13.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Text(
+                                        text = "${sib.rentWay} · ¥${sib.effectiveMonthlyRent}/月 →",
+                                        fontSize = 12.sp,
+                                        color = YiJuPrimary,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 4. 看房录音回放与导出留证
             AudioArchiveSection(
                 audios = house.audios,
                 playbackState = playbackState,
@@ -344,7 +500,7 @@ fun HouseDetailScreen(
                 }
             )
 
-            // 4. 多轮意向评级（回家和朋友商量二次评级 & 终评砍价）
+            // 5. 多轮意向评级
             ThreeStageRatingPanel(
                 firstRating = localFirstRating,
                 secondRating = localSecondRating,
@@ -360,7 +516,7 @@ fun HouseDetailScreen(
                 onFinalBargainTermsChange = { localBargainTerms = it; persistQuickRatingChanges(terms = it) }
             )
 
-            // 5. 若有标记“有坑/没坑”的问题，简洁列出
+            // 6. 问答标记记录
             val allQuestionsMap = remember(customQuestions) {
                 PitfallQuestionBank.getAllSortedQuestions(customQuestions).associateBy { it.id }
             }
@@ -412,7 +568,12 @@ fun HouseDetailScreen(
         ZoomablePhotoViewerDialog(
             photos = house.photos,
             initialIndex = previewPhotoIndex ?: 0,
-            onDismiss = { previewPhotoIndex = null }
+            onDismiss = { previewPhotoIndex = null },
+            onPhotosModified = { newPhotos ->
+                scope.launch {
+                    repository.replaceHousePhotos(house.id, newPhotos)
+                }
+            }
         )
     }
 

@@ -3,7 +3,11 @@ package com.yiju.app.util
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.Matrix
+import android.graphics.Paint
+import android.graphics.Path
 import android.media.ExifInterface
 import android.net.Uri
 import androidx.core.content.FileProvider
@@ -13,11 +17,11 @@ import java.io.File
 import java.io.FileOutputStream
 import java.util.UUID
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToInt
 
 /**
- * 实拍图片存储与高清压缩工具
- * 支持：系统相机高清拍照临时 Uri 生成、自动识别 EXIF 竖拍方向扶正、长边 1920px 清晰压缩落盘
+ * 实拍图片存储、高清压缩与后期编辑（顺时针旋转 90°、红笔涂鸦圈重点合成）工具
  */
 object ImageStorageHelper {
 
@@ -26,9 +30,6 @@ object ImageStorageHelper {
         val uri: Uri
     )
 
-    /**
-     * 为系统相机创建临时拍摄输出文件与安全 FileProvider Uri
-     */
     fun createTempCameraCapture(context: Context): PendingCapture {
         val dir = File(context.cacheDir, "camera_capture").apply { mkdirs() }
         val tempFile = File(dir, "capture_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(6)}.jpg")
@@ -40,9 +41,6 @@ object ImageStorageHelper {
         return PendingCapture(file = tempFile, uri = uri)
     }
 
-    /**
-     * 将相机拍摄的临时原图压缩扶正后保存到应用私有持久目录 files/house_photos/
-     */
     suspend fun persistCapturedFile(context: Context, tempFile: File): String? =
         withContext(Dispatchers.IO) {
             if (!tempFile.exists() || tempFile.length() == 0L) return@withContext null
@@ -61,9 +59,6 @@ object ImageStorageHelper {
             }
         }
 
-    /**
-     * 将从系统相册补选的 Uri 图片压缩扶正后保存到 files/house_photos/
-     */
     suspend fun persistGalleryUri(context: Context, uri: Uri): String? =
         withContext(Dispatchers.IO) {
             try {
@@ -99,11 +94,87 @@ object ImageStorageHelper {
             }
         }
 
+    /**
+     * 顺时针旋转照片 90°，生成新文件名确保图片缓存立即刷新，并删除旧图文件
+     */
+    suspend fun rotatePhoto90Degrees(context: Context, sourcePath: String): String? =
+        withContext(Dispatchers.IO) {
+            try {
+                val srcFile = File(sourcePath)
+                if (!srcFile.exists()) return@withContext null
+                val decoded = BitmapFactory.decodeFile(sourcePath) ?: return@withContext null
+                val matrix = Matrix().apply { postRotate(90f) }
+                val rotated = Bitmap.createBitmap(decoded, 0, 0, decoded.width, decoded.height, matrix, true)
+                val newPath = writeToPhotosDir(context, rotated)
+                if (rotated !== decoded) decoded.recycle()
+                rotated.recycle()
+                runCatching { srcFile.delete() }
+                newPath
+            } catch (_: Throwable) {
+                null
+            }
+        }
+
+    /**
+     * 将用户在全屏看图器手绘的红笔圈重点轨迹（归一化图片坐标 0..1）烧录保存到高清照片中
+     */
+    suspend fun burnAnnotationsOntoPhoto(
+        context: Context,
+        sourcePath: String,
+        normalizedStrokes: List<List<Pair<Float, Float>>>
+    ): String? = withContext(Dispatchers.IO) {
+        if (normalizedStrokes.isEmpty()) return@withContext sourcePath
+        try {
+            val srcFile = File(sourcePath)
+            if (!srcFile.exists()) return@withContext null
+            val opts = BitmapFactory.Options().apply { inMutable = true }
+            val bitmap = BitmapFactory.decodeFile(sourcePath, opts) ?: return@withContext null
+            val mutableBmp = if (bitmap.isMutable) {
+                bitmap
+            } else {
+                bitmap.copy(Bitmap.Config.ARGB_8888, true).also { bitmap.recycle() }
+            }
+
+            val canvas = Canvas(mutableBmp)
+            val strokePx = (min(mutableBmp.width, mutableBmp.height) * 0.0085f).coerceAtLeast(5f)
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.rgb(220, 38, 38)
+                style = Paint.Style.STROKE
+                strokeWidth = strokePx
+                strokeCap = Paint.Cap.ROUND
+                strokeJoin = Paint.Join.ROUND
+            }
+
+            val w = mutableBmp.width.toFloat()
+            val h = mutableBmp.height.toFloat()
+
+            normalizedStrokes.forEach { pts ->
+                if (pts.size >= 2) {
+                    val path = Path()
+                    path.moveTo(pts[0].first * w, pts[0].second * h)
+                    for (i in 1 until pts.size) {
+                        path.lineTo(pts[i].first * w, pts[i].second * h)
+                    }
+                    canvas.drawPath(path, paint)
+                } else if (pts.size == 1) {
+                    canvas.drawCircle(pts[0].first * w, pts[0].second * h, strokePx, paint)
+                }
+            }
+
+            val newPath = writeToPhotosDir(context, mutableBmp)
+            mutableBmp.recycle()
+            runCatching { srcFile.delete() }
+            newPath
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
     private fun writeToPhotosDir(context: Context, bitmap: Bitmap): String {
         val dir = File(context.filesDir, "house_photos").apply { mkdirs() }
         val destFile = File(dir, "photo_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(6)}.jpg")
         FileOutputStream(destFile).use { fos ->
-            bitmap.compress(Bitmap.CompressFormat.JPEG, 85, fos)
+            bitmap.compress(Bitmap.CompressFormat.JPEG, 86, fos)
             fos.flush()
         }
         return destFile.absolutePath
